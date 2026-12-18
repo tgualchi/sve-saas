@@ -131,124 +131,109 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.get("/api/certificates/:code", async (req, res) => {
-  const code = String(req.params.code || "").toUpperCase();
+const PUBLIC_CODE = /^(?:[A-Z0-9]{4}(?:-[A-Z0-9]{4}){3}|CERT-\d{4}-\d{3})$/;
 
-  if (!/^CERT-\d{4}-\d{3}$/.test(code)) {
-    return res.status(400).json({
-      error: "Formato de código inválido."
-    });
+function readPublicCode(value) {
+  const code = typeof value === "string" ? value.trim().toUpperCase() : "";
+  return PUBLIC_CODE.test(code) ? code : null;
+}
+
+function lookupUnavailable(res, stage, error) {
+  // Do not log document codes, names, query strings or provider messages.
+  const code = typeof error?.code === "string" && /^[A-Z0-9]{1,16}$/.test(error.code)
+    ? error.code : "UNKNOWN";
+  console.error("SVE document lookup failed", { stage, code });
+  return res.status(503).json({ error: "No se pudo consultar el registro en este momento." });
+}
+
+async function findPublicDocument(req, res) {
+  const code = readPublicCode(req.params.code ?? req.body?.code);
+  res.set("Cache-Control", "no-store");
+  if (!code) {
+    return res.status(400).json({ error: "Formato de código inválido." });
   }
 
-  const { data, error } = await supabase
-    .from("certificates")
-    .select(
-      "code,status,issuer,issued_at,document_url,holder_name,created_at"
-    )
-    .eq("code", code)
-    .single();
+  try {
+    const modern = await supabase.from("documents")
+      .select("public_code,status,issued_at,professional_id")
+      .eq("public_code", code)
+      .maybeSingle();
+    if (modern.error) return lookupUnavailable(res, "public-document", modern.error);
 
-  if (error || !data) {
-    return res.status(404).json({
-      error: "Documento no encontrado."
-    });
+    let row = modern.data;
+    if (!row) {
+      const legacy = await supabase.from("certificates")
+        .select("public_code,code,status,issuer,issued_at,professional_id")
+        .eq(code.startsWith("CERT-") ? "code" : "public_code", code)
+        .maybeSingle();
+      if (legacy.error) return lookupUnavailable(res, "public-certificate", legacy.error);
+      row = legacy.data;
+    }
+
+    if (!row) {
+      return res.status(404).json({ found: false, valid: false, error: "Documento no encontrado." });
+    }
+
+    let professional;
+    if (row.professional_id) {
+      const issuer = await supabase.from("professionals")
+        .select("full_name,license_number").eq("id", row.professional_id).maybeSingle();
+      if (issuer.error) return lookupUnavailable(res, "public-issuer", issuer.error);
+      professional = issuer.data;
+    }
+
+    return res.json(publicValidationResponse({
+      code: row.public_code || row.code,
+      status: row.status,
+      issuer: professional?.full_name || row.issuer,
+      licenseNumber: professional?.license_number,
+      issuedAt: row.issued_at
+    }));
+  } catch (error) {
+    return lookupUnavailable(res, "public-lookup", error);
   }
+}
 
-  res.json({
-    certificate: data
-  });
-});
+app.post("/api/validate", findPublicDocument);
+app.get("/api/documents/public/:code", findPublicDocument);
+app.get("/api/certificates/:code", findPublicDocument);
 
-app.post("/api/validate", async (req, res) => {
-  const code = String(req.body.code || "").trim().toUpperCase();
+app.get("/api/documents/private/:code", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  const code = readPublicCode(req.params.code);
+  const token = req.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+  if (!token) return res.status(401).json({ error: "Iniciá sesión para ver el documento." });
+  if (!code) return res.status(400).json({ error: "Formato de código inválido." });
 
-  /*
-   * ==========================================================
-   * NUEVO SISTEMA (documents)
-   * ==========================================================
-   */
+  const { data: auth, error: authError } = await supabase.auth.getUser(token);
+  if (authError || !auth?.user) {
+    return res.status(401).json({ error: "La sesión no es válida o venció." });
+  }
+  const owner = await supabase.from("professionals")
+    .select("*").eq("auth_user_id", auth.user.id).maybeSingle();
+  if (owner.error) return lookupUnavailable(res, "private-owner", owner.error);
+  if (!owner.data) return res.status(404).json({ error: "Documento no encontrado." });
 
   const { data: document, error: documentError } = await supabase
     .from("documents")
-    .select(`
-      public_code,
-      status,
-      issued_at,
-      professional:professionals(full_name,license_number)
-    `)
+    .select("*")
     .eq("public_code", code)
+    .eq("professional_id", owner.data.id)
     .maybeSingle();
+  if (documentError) return lookupUnavailable(res, "private-document", documentError);
 
-  if (!documentError && document) {
-
-    const professional = document.professional;
-
-    return res.json(
-      publicValidationResponse({
-        code: document.public_code,
-        status: document.status,
-        issuer: professional?.full_name,
-        licenseNumber: professional?.license_number,
-        issuedAt: document.issued_at
-      })
-    );
-
-  }
-
-  /*
-   * ==========================================================
-   * SISTEMA ANTERIOR (certificates)
-   * ==========================================================
-   */
-
-  const { data, error } = await supabase
-    .from("certificates")
-    .select(`
-      public_code,
-      code,
-      status,
-      issuer,
-      issued_at,
-      professional:professionals(full_name,license_number)
-    `)
-    .or(`public_code.eq.${code},code.eq.${code}`)
-    .maybeSingle();
-
-  if (error || !data) {
-
-    return res.json({ found: false, valid: false, message: "Documento no encontrado." });
-
-  }
-
-  return res.json(
-    publicValidationResponse({
-      code: data.public_code || data.code,
-      legacyCode: data.code,
-      status: data.status,
-      issuer: data.professional?.full_name || data.issuer,
-      licenseNumber: data.professional?.license_number,
-      issuedAt: data.issued_at
-    })
-  );
-
-});
-
-app.get("/api/documents/public/:code", async (req, res) => {
-  const code = String(req.params.code || "").trim().toUpperCase();
-
-  const { data: document, error: documentError } = await supabase
-    .from("documents")
-    .select(`
-      *,
-      patient:patients(*),
-      professional:professionals(*)
-    `)
-    .eq("public_code", code)
-    .maybeSingle();
-
-  if (!documentError && document) {
-    const patient = document.patient;
-    const professional = document.professional;
+  if (document) {
+    const professional = owner.data;
+    let patient = null;
+    if (document.patient_id) {
+      const match = await supabase.from("patients").select("*")
+        .eq("id", document.patient_id)
+        .eq("professional_id", professional.id)
+        .maybeSingle();
+      if (match.error) return lookupUnavailable(res, "private-patient", match.error);
+      if (!match.data) return res.status(404).json({ error: "Documento no encontrado." });
+      patient = match.data;
+    }
 
     return res.json({
       code: document.public_code,
@@ -300,14 +285,13 @@ app.get("/api/documents/public/:code", async (req, res) => {
 
   const { data, error } = await supabase
     .from("certificates")
-    .select(`
-      *,
-      professional:professionals(*)
-    `)
-    .or(`public_code.eq.${code},code.eq.${code}`)
+    .select("*")
+    .eq(code.startsWith("CERT-") ? "code" : "public_code", code)
+    .eq("professional_id", owner.data.id)
     .maybeSingle();
 
-  if (error || !data) {
+  if (error) return lookupUnavailable(res, "private-certificate", error);
+  if (!data) {
     return res.status(404).json({ error: "Documento no encontrado." });
   }
 
@@ -319,21 +303,21 @@ app.get("/api/documents/public/:code", async (req, res) => {
     createdAt: data.created_at || null,
     pdfUrl: data.document_url || null,
     documentUrl: data.document_url || null,
-    professional: data.professional
+    professional: owner.data
       ? {
-          id: data.professional.id,
-          fullName: data.professional.full_name,
-          profession: data.professional.profession,
-          licenseNumber: data.professional.license_number,
-          specialty: data.professional.specialty,
-          institution: data.professional.institution,
-          cuil: data.professional.cuil,
-          professionalCode: data.professional.professional_code,
-          email: data.professional.email,
-          phone: data.professional.phone,
-          website: data.professional.website,
-          logoUrl: data.professional.logo_url,
-          signatureUrl: data.professional.signature_url
+          id: owner.data.id,
+          fullName: owner.data.full_name,
+          profession: owner.data.profession,
+          licenseNumber: owner.data.license_number,
+          specialty: owner.data.specialty,
+          institution: owner.data.institution,
+          cuil: owner.data.cuil,
+          professionalCode: owner.data.professional_code,
+          email: owner.data.email,
+          phone: owner.data.phone,
+          website: owner.data.website,
+          logoUrl: owner.data.logo_url,
+          signatureUrl: owner.data.signature_url
         }
       : null,
     patient: {

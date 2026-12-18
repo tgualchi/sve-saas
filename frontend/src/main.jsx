@@ -157,9 +157,9 @@ function App() {
     if (!response.ok || !data.valid) {
       setValidation({
         type: "error",
-        title: "Documento no encontrado",
+        title: response.status >= 500 ? "No se pudo consultar el registro" : "Documento no encontrado",
         message:
-          data.message ||
+          data.error || data.message ||
           "El documento no existe o fue eliminado del sistema.",
         code: normalized,
         validatedAt: formatValidationDate()
@@ -555,7 +555,7 @@ function VerifiedDocumentCard({ certificate, onReset }) {
             rel="noreferrer"
           >
             <ExternalLink size={18} />
-            Ver documento original
+            Ver comprobante de validación
           </a>
         )}
 
@@ -607,7 +607,7 @@ function SpecialStatusDocumentCard({ certificate, onReset }) {
         {certificate.documentUrl && (
           <a className="btn secondary" href={`/d/${certificate.code}`} target="_blank" rel="noreferrer">
             <ExternalLink size={18} />
-            Ver documento con advertencia
+            Ver estado del documento
           </a>
         )}
 
@@ -709,6 +709,7 @@ createRoot(document.getElementById("root")).render(
 
         {/* Documento público */}
         <Route path="/d/:code" element={<DocumentPage />} />
+        <Route path="/documents/preview/:code" element={<ProtectedRoute><DocumentPage privateView /></ProtectedRoute>} />
 
         {/* Login */}
         <Route path="/login" element={<Login />} />

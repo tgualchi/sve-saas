@@ -1,70 +1,92 @@
 import React, { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import DocumentTemplate from "../components/DocumentTemplate";
+import { useAuth } from "../contexts/AuthContext";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
+const STATUS = {
+  valid: "Válido",
+  revoked: "Revocado",
+  anulado: "Anulado"
+};
 
-export default function DocumentPage() {
+export default function DocumentPage({ privateView = false }) {
   const { code } = useParams();
-
-  const [documentData, setDocumentData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { session } = useAuth();
+  const token = privateView ? session?.access_token : null;
+  const [result, setResult] = useState({ loading: true });
+  const viewKey = privateView ? "private" : "public";
+  const viewer = privateView ? session?.user?.id : null;
 
   useEffect(() => {
-    async function loadDocument() {
-      try {
-        const response = await fetch(
-          `${API_URL}/api/documents/public/${encodeURIComponent(code)}`
-        );
-
-        const data = await response.json();
-
-        if (response.ok) {
-          setDocumentData(data);
-        } else {
-          setDocumentData(null);
-        }
-      } catch (error) {
-        console.error("Error al cargar el documento:", error);
-        setDocumentData(null);
-      } finally {
-        setLoading(false);
-      }
+    const controller = new AbortController();
+    setResult({ loading: true, code, viewKey, viewer });
+    if (privateView && !token) {
+      setResult({ error: "Iniciá sesión para ver el documento.", code, viewKey, viewer });
+      return () => controller.abort();
     }
 
+    async function loadDocument() {
+      try {
+        // The public screen only calls the metadata endpoint, including when
+        // this frontend is previewed against the currently deployed backend.
+        const response = privateView
+          ? await fetch(`${API_URL}/api/documents/private/${encodeURIComponent(code)}`, {
+              signal: controller.signal, headers: { Authorization: `Bearer ${token}` }
+            })
+          : await fetch(`${API_URL}/api/validate`, {
+              signal: controller.signal, method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code })
+            });
+        if (response.ok) {
+          const data = await response.json();
+          if (!privateView && !data.found) {
+            if (!controller.signal.aborted) setResult({ error: "Documento no encontrado.", code, viewKey, viewer });
+            return;
+          }
+          if (!controller.signal.aborted) setResult({ data, code, viewKey, viewer });
+        } else {
+          const error = response.status === 404 ? "Documento no encontrado."
+            : response.status === 400 ? "Código de verificación inválido."
+            : response.status === 401 ? "Iniciá sesión para ver el documento."
+            : "No se pudo consultar el registro. Probá nuevamente más tarde.";
+          if (!controller.signal.aborted) setResult({ error, code, viewKey, viewer });
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setResult({ error: "No se pudo consultar el registro. Probá nuevamente más tarde.", code, viewKey, viewer });
+        }
+      }
+    }
     loadDocument();
-  }, [code]);
+    return () => controller.abort();
+  }, [code, privateView, token, viewKey, viewer]);
 
-  if (loading) {
-    return (
-      <div
-        style={{
-          padding: "60px",
-          textAlign: "center",
-          fontFamily: "Arial, sans-serif",
-          fontSize: "18px"
-        }}
-      >
-        Cargando documento...
-      </div>
-    );
+  const { data, error, loading } = result;
+  if (loading || result.code !== code || result.viewKey !== viewKey || result.viewer !== viewer) {
+    return <main style={{ padding: 32 }} role="status">Consultando el documento…</main>;
+  }
+  if (error) {
+    return <main style={{ padding: 32 }} role="alert"><p>{error}</p><Link to="/#validar">Volver al validador</Link></main>;
   }
 
-  if (!documentData) {
-    return (
-      <div
-        style={{
-          padding: "60px",
-          textAlign: "center",
-          fontFamily: "Arial, sans-serif",
-          fontSize: "18px",
-          color: "#dc2626"
-        }}
-      >
-        Documento no encontrado.
-      </div>
-    );
+  if (privateView) {
+    return data?.document ? <DocumentTemplate documentData={data} />
+      : <main style={{ padding: 32 }} role="alert">La vista privada no está disponible.</main>;
   }
 
-  return <DocumentTemplate documentData={documentData} />;
+  return (
+    <main style={{ maxWidth: 640, margin: "3rem auto", padding: "0 1.25rem" }}>
+      <h1>Verificación de documento</h1>
+      <dl>
+        <dt>Código</dt><dd>{data.code}</dd>
+        <dt>Estado</dt><dd>{STATUS[data.status] || "No válido o estado no confirmado"}</dd>
+        <dt>Emisor</dt><dd>{data.issuer || "No informado"}</dd>
+        {data.licenseNumber && <><dt>Matrícula</dt><dd>{data.licenseNumber}</dd></>}
+      </dl>
+      <p>Esta vista no muestra el contenido del informe ni datos del paciente.</p>
+      <Link to="/#validar">Volver al validador</Link>
+    </main>
+  );
 }

@@ -105,7 +105,7 @@ export default function EditDocument() {
     }
 
     alert("Documento actualizado correctamente.");
-    navigate(`/d/${data.public_code}`);
+    navigate(`/documents/preview/${data.public_code}`);
   }
 
   if (loading) return <div style={styles.loading}>Cargando documento...</div>;

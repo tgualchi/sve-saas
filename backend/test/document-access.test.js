@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+import { test } from "node:test";
+
+const publicCode = "T3ST-ABCD-2345-ZYXW";
+const revokedCode = "T3ST-REVK-2345-ZYXW";
+const brokenCode = "T3ST-FAIL-2345-ZYXW";
+const missingCode = "T3ST-NONE-2345-ZYXW";
+const otherPatientsCode = "T3ST-LINK-2345-ZYXW";
+const legacyCode = "CERT-2099-123";
+const future = "2099-01-01";
+const prof = { id: "prof-1", auth_user_id: "user-1", full_name: "Profesional ficticio", license_number: "TEST-1" };
+const second = { id: "prof-2", auth_user_id: "user-2", full_name: "Otra profesional ficticia" };
+const patients = [
+  { id: "patient-1", professional_id: "prof-1", full_name: "Paciente ficticio", dni: "FICTICIO" },
+  { id: "patient-2", professional_id: "prof-2", full_name: "No corresponde", dni: "NO COMPARTIR" }
+];
+const docs = [publicCode, revokedCode, otherPatientsCode].map((code) => ({
+  public_code: code,
+  status: code === revokedCode ? "revocado" : "valido",
+  issued_at: future,
+  professional_id: prof.id,
+  patient_id: code === otherPatientsCode ? "patient-2" : "patient-1",
+  diagnosis: "dato clínico simulado",
+  document_url: "https://example.invalid/original-privado.pdf"
+}));
+const legacy = { code: legacyCode, public_code: null, status: "valid", issued_at: future, issuer: "Emisor ficticio", professional_id: prof.id, holder_name: "Titular ficticio" };
+const ownHeader = { Authorization: "Bearer test-owner" };
+const wrongHeader = { Authorization: "Bearer test-other" };
+
+test("public verification and protected documents with synthetic records", async (t) => {
+  const mock = createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const json = (body, status = 200) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+
+    if (url.pathname === "/auth/v1/user") {
+      if (req.headers.authorization === "Bearer test-owner") return json({ id: "user-1" });
+      if (req.headers.authorization === "Bearer test-other") return json({ id: "user-2" });
+      return json({ message: "Invalid credentials" }, 401);
+    }
+
+    const table = url.pathname.split("/").at(-1);
+    if (url.searchParams.get("public_code") === `eq.${brokenCode}`) {
+      return json({ message: "synthetic provider error should not be returned", code: "XX000" }, 500);
+    }
+
+    const fixture = { documents: docs, certificates: [legacy], professionals: [prof, second], patients }[table] || [];
+    const filter = [...url.searchParams].filter(([, value]) => value.startsWith("eq."));
+    const rows = fixture.filter((row) => filter.every(([key, value]) => String(row[key]) === value.slice(3)));
+    const selected = url.searchParams.get("select");
+    return json(selected === "*" ? rows : rows.map((row) =>
+      Object.fromEntries((selected || "").split(",").filter((field) => field in row).map((field) => [field, row[field]]))));
+  });
+
+  mock.listen(0, "127.0.0.1");
+  await once(mock, "listening");
+  t.after(() => mock.close());
+
+  const reserve = createServer();
+  reserve.listen(0, "127.0.0.1");
+  await once(reserve, "listening");
+  const { port } = reserve.address();
+  await new Promise(resolve => reserve.close(resolve));
+
+  const api = spawn(process.execPath, ["src/server.js"], {
+    cwd: new URL("../", import.meta.url),
+    env: { ...process.env, PORT: String(port), SUPABASE_URL: `http://127.0.0.1:${mock.address().port}`, SUPABASE_SERVICE_ROLE_KEY: "mock-service-key", MERCADOPAGO_ACCESS_TOKEN: "" },
+    stdio: ["ignore", "ignore", "ignore"]
+  });
+  t.after(() => api.kill());
+  const base = `http://127.0.0.1:${port}`;
+  let ready = false;
+  for (let attempt = 0; attempt < 40 && !ready; attempt++) {
+    ready = await fetch(`${base}/health`).then(r => r.ok).catch(() => false);
+    if (!ready) await delay(100);
+  }
+  assert.equal(ready, true, "API must start");
+
+  async function call(path, options = {}) {
+    const response = await fetch(base + path, options);
+    return { status: response.status, body: await response.json(), headers: response.headers };
+  }
+  const view = (code) => call("/api/documents/public/" + code);
+  const privateView = (code, headers) => call("/api/documents/private/" + code, { headers });
+
+  const origin = "https://sve.informespsicologicos.com";
+  const crossOrigin = await call("/api/validate", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ code: publicCode })
+  });
+  assert.equal(crossOrigin.headers.get("access-control-allow-origin"), origin);
+  assert.equal(crossOrigin.body.valid, true);
+  const preflight = await fetch(base + "/api/documents/private/" + publicCode, {
+    method: "OPTIONS",
+    headers: { Origin: origin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization" }
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+  assert.match(preflight.headers.get("access-control-allow-headers"), /authorization/i);
+  const unavailable = await call("/api/documents/public/" + brokenCode, { headers: { Origin: origin } });
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get("access-control-allow-origin"), origin);
+
+  const good = await view(publicCode.toLowerCase());
+  assert.equal(good.status, 200);
+  assert.equal(good.body.valid, true);
+  assert.deepEqual(Object.keys(good.body).sort(), ["code","documentUrl","found","issuedAt","issuer","legacyCode","licenseNumber","status","valid"].sort());
+  assert.equal((await view(revokedCode)).body.valid, false);
+  assert.equal((await view(missingCode)).status, 404);
+  const error = await view(brokenCode);
+  assert.equal(error.status, 503);
+  assert.doesNotMatch(JSON.stringify(error.body), /provider error|XX000/);
+  assert.equal((await view("no-es-un-codigo")).status, 400);
+  assert.equal((await call("/api/validate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fullName: "no solicitado", code: publicCode }) })).body.valid, true);
+  const old = await call("/api/certificates/" + legacyCode);
+  assert.equal(old.body.valid, true);
+  assert.doesNotMatch(JSON.stringify(old.body), /Titular|holder_name|pdfUrl/);
+  assert.equal((await privateView(publicCode)).status, 401);
+  assert.equal((await privateView(publicCode, { Authorization: "Bearer invalid" })).status, 401);
+  assert.equal((await privateView(publicCode, wrongHeader)).status, 404);
+  assert.equal((await privateView(otherPatientsCode, ownHeader)).status, 404);
+  const owned = await privateView(publicCode, ownHeader);
+  assert.equal(owned.status, 200);
+  assert.equal(owned.body.patient.fullName, "Paciente ficticio");
+  assert.equal(owned.body.document.diagnosis, "dato clínico simulado");
+  assert.match(owned.headers.get("cache-control"), /no-store/);
+  assert.equal((await privateView(legacyCode, ownHeader)).status, 200);
+});

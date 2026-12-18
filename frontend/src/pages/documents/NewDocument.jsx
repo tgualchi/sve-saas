@@ -119,7 +119,7 @@ export default function NewDocument() {
         return;
       }
 
-      navigate(`/d/${publicCode}`);
+      navigate(`/documents/preview/${publicCode}`);
 
     } catch (err) {
 
