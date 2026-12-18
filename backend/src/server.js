@@ -59,24 +59,12 @@ const plans = {
   }
 };
 
-function calculateAge(birthDate) {
-  if (!birthDate) return "";
-
-  const birth = new Date(birthDate);
-  const today = new Date();
-
-  let age = today.getFullYear() - birth.getFullYear();
-
-  const month = today.getMonth() - birth.getMonth();
-
-  if (
-    month < 0 ||
-    (month === 0 && today.getDate() < birth.getDate())
-  ) {
-    age--;
-  }
-
-  return age;
+function calculateAge(birthDate, asOf) {
+  const birth = String(birthDate || "").slice(0, 10);
+  const date = String(asOf || new Date().toISOString()).slice(0, 10);
+  const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+  if (!isoDate.test(birth) || !isoDate.test(date) || birth > date) return "";
+  return Number(date.slice(0, 4)) - Number(birth.slice(0, 4)) - (date.slice(5) < birth.slice(5) ? 1 : 0);
 }
 
 function normalizeStatus(status) {
@@ -155,7 +143,7 @@ async function findPublicDocument(req, res) {
 
   try {
     const modern = await supabase.from("documents")
-      .select("public_code,status,issued_at,professional_id")
+      .select("public_code,status,issued_at,professional_id,voided_at")
       .eq("public_code", code)
       .maybeSingle();
     if (modern.error) return lookupUnavailable(res, "public-document", modern.error);
@@ -184,7 +172,7 @@ async function findPublicDocument(req, res) {
 
     return res.json(publicValidationResponse({
       code: row.public_code || row.code,
-      status: row.status,
+      status: row.voided_at ? "anulado" : row.status,
       issuer: professional?.full_name || row.issuer,
       licenseNumber: professional?.license_number,
       issuedAt: row.issued_at
@@ -235,10 +223,11 @@ app.get("/api/documents/private/:code", async (req, res) => {
       patient = match.data;
     }
 
+    const identity = document.patient_identity_snapshot || patient;
     return res.json({
       code: document.public_code,
       legacyCode: null,
-      status: normalizeStatus(document.status),
+      status: document.voided_at ? "anulado" : normalizeStatus(document.status),
       issuedAt: document.issued_at,
       createdAt: document.created_at || null,
       pdfUrl: document.pdf_url || document.document_url || null,
@@ -261,10 +250,10 @@ app.get("/api/documents/private/:code", async (req, res) => {
         : null,
       patient: patient
         ? {
-            fullName: patient.full_name,
-            dni: patient.dni,
-            birthDate: patient.birth_date,
-            age: calculateAge(patient.birth_date),
+            fullName: identity.full_name,
+            dni: identity.dni,
+            birthDate: identity.birth_date,
+            age: calculateAge(identity.birth_date, document.issued_at || document.created_at),
             sex: patient.sex || "",
             healthCoverage: patient.health_coverage || "",
             healthPlan: patient.health_plan || "",

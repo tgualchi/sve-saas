@@ -11,6 +11,32 @@ export default function Documents() {
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [showAnnulled, setShowAnnulled] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+  const [notice, setNotice] = useState(null);
+
+  async function annulDocument(document) {
+    if (busyId || !document.id || !document.professional_id || document.voided_at) return;
+    if (!window.confirm("¿Anular este documento? Su código dejará de ser válido y quedará un registro. Esta acción no se puede deshacer.")) return;
+    setBusyId(document.id);
+    setNotice(null);
+    try {
+      const { data, error } = await supabase.from("documents")
+        .update({ voided_at: new Date().toISOString() })
+        .eq("id", document.id).eq("professional_id", document.professional_id)
+        .is("voided_at", null).select("id,voided_at").maybeSingle();
+      if (error || !data?.voided_at) {
+        setNotice({ error: true, text: "No se pudo confirmar la anulación. Recargá el listado para comprobar el estado." });
+        return;
+      }
+      setDocuments((current) => current.map((row) => row.id === data.id ? { ...row, voided_at: data.voided_at } : row));
+      setNotice({ text: "Documento anulado. Podés consultarlo en «Mostrar anulados»." });
+    } catch {
+      setNotice({ error: true, text: "No se pudo confirmar la anulación. Recargá el listado para comprobar el estado." });
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   useEffect(() => {
     if (user) {
@@ -60,18 +86,17 @@ export default function Documents() {
   }
 
   const filteredDocuments = useMemo(() => {
-    if (!search.trim()) {
-      return documents;
-    }
+    const rows = showAnnulled ? documents : documents.filter((document) => !document.voided_at);
+    if (!search.trim()) return rows;
 
     const text = search.trim().toLowerCase();
 
-    return documents.filter((document) => {
+    return rows.filter((document) => {
       const publicCode = document.public_code?.toLowerCase() || "";
       const documentType = document.document_type?.toLowerCase() || "";
-      const status = document.status?.toLowerCase() || "";
-      const patientName = document.patients?.full_name?.toLowerCase() || "";
-      const patientDni = document.patients?.dni || "";
+      const status = document.voided_at ? "anulado" : document.status?.toLowerCase() || "";
+      const patientName = (document.patient_identity_snapshot || document.patients)?.full_name?.toLowerCase() || "";
+      const patientDni = String((document.patient_identity_snapshot || document.patients)?.dni ?? "");
 
       return (
         publicCode.includes(text) ||
@@ -81,7 +106,7 @@ export default function Documents() {
         patientDni.includes(search.trim())
       );
     });
-  }, [documents, search]);
+  }, [documents, search, showAnnulled]);
 
   function formatDate(date) {
     if (!date) return "-";
@@ -149,6 +174,12 @@ export default function Documents() {
         />
       </div>
 
+      <label style={{ display: "inline-flex", gap: 8, margin: "8px 0 18px" }}>
+        <input type="checkbox" checked={showAnnulled} onChange={(event) => setShowAnnulled(event.target.checked)} />
+        Mostrar anulados
+      </label>
+      {notice && <p role={notice.error ? "alert" : "status"}>{notice.text}</p>}
+
       {filteredDocuments.length === 0 ? (
         <div className="documents-empty">
           {documents.length === 0
@@ -181,11 +212,11 @@ export default function Documents() {
                   </td>
 
                   <td>
-                    {document.patients?.full_name || "-"}
+                    {(document.patient_identity_snapshot || document.patients)?.full_name || "-"}
                   </td>
 
                   <td>
-                    {document.patients?.dni || "-"}
+                    {(document.patient_identity_snapshot || document.patients)?.dni || "-"}
                   </td>
 
                   <td>
@@ -199,17 +230,17 @@ export default function Documents() {
                   <td>
                     <span
                       className={
-                        document.status === "VALIDO"
+                        !document.voided_at && document.status === "VALIDO"
                           ? "documents-status documents-status-valid"
                           : "documents-status documents-status-invalid"
                       }
                     >
-                      {document.status || "-"}
+                      {document.voided_at ? "ANULADO" : document.status || "-"}
                     </span>
                   </td>
 
                   <td>
-                    <button
+                    {!document.voided_at && <button
                       type="button"
                       className="documents-edit-button"
                       onClick={(event) => {
@@ -218,7 +249,13 @@ export default function Documents() {
                       }}
                     >
                       Editar
-                    </button>
+                    </button>}
+                    {!document.voided_at && <button type="button"
+                      className="documents-edit-button" style={{ marginLeft: 8 }}
+                      disabled={Boolean(busyId)}
+                      onClick={(event) => { event.stopPropagation(); annulDocument(document); }}>
+                      {busyId === document.id ? "Anulando…" : "Anular"}
+                    </button>}
                   </td>
                 </tr>
               ))}

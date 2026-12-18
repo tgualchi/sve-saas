@@ -58,7 +58,7 @@ export default function Patients() {
     return patients.filter((patient) => {
       return (
         patient.full_name.toLowerCase().includes(text) ||
-        patient.dni.includes(search)
+        String(patient.dni ?? "").replace(/[.\s]/g, "").includes(search.trim().replace(/[.\s]/g, ""))
       );
     });
   }, [patients, search]);

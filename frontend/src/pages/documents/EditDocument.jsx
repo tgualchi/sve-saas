@@ -123,8 +123,8 @@ export default function EditDocument() {
 
       <section style={styles.patientCard}>
         <strong>Paciente</strong>
-        <div style={styles.patientName}>{document.patients?.full_name || "-"}</div>
-        <span style={styles.muted}>DNI: {document.patients?.dni || "-"}</span>
+        <div style={styles.patientName}>{(document.patient_identity_snapshot || document.patients)?.full_name || "-"}</div>
+        <span style={styles.muted}>DNI: {(document.patient_identity_snapshot || document.patients)?.dni || "-"}</span>
         <p style={styles.notice}>El paciente, el código público y la fecha original de emisión no se modifican.</p>
       </section>
 

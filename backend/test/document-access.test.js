@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 const publicCode = "T3ST-ABCD-2345-ZYXW";
 const revokedCode = "T3ST-REVK-2345-ZYXW";
+const voidedCode = "T3ST-VOID-2345-ZYXW";
 const brokenCode = "T3ST-FAIL-2345-ZYXW";
 const missingCode = "T3ST-NONE-2345-ZYXW";
 const otherPatientsCode = "T3ST-LINK-2345-ZYXW";
@@ -18,12 +19,14 @@ const patients = [
   { id: "patient-1", professional_id: "prof-1", full_name: "Paciente ficticio", dni: "FICTICIO" },
   { id: "patient-2", professional_id: "prof-2", full_name: "No corresponde", dni: "NO COMPARTIR" }
 ];
-const docs = [publicCode, revokedCode, otherPatientsCode].map((code) => ({
+const docs = [publicCode, revokedCode, otherPatientsCode, voidedCode].map((code) => ({
   public_code: code,
   status: code === revokedCode ? "revocado" : "valido",
   issued_at: future,
   professional_id: prof.id,
   patient_id: code === otherPatientsCode ? "patient-2" : "patient-1",
+  patient_identity_snapshot: { full_name: "Identidad ficticia emitida", dni: "FICTICIO EMITIDO", birth_date: "2000-01-02" },
+  voided_at: code === voidedCode ? future : null,
   diagnosis: "dato clínico simulado",
   document_url: "https://example.invalid/original-privado.pdf"
 }));
@@ -113,6 +116,8 @@ test("public verification and protected documents with synthetic records", async
   assert.equal(good.body.valid, true);
   assert.deepEqual(Object.keys(good.body).sort(), ["code","documentUrl","found","issuedAt","issuer","legacyCode","licenseNumber","status","valid"].sort());
   assert.equal((await view(revokedCode)).body.valid, false);
+  assert.equal((await view(voidedCode)).body.valid, false);
+  assert.equal((await view(voidedCode)).body.status, "anulado");
   assert.equal((await view(missingCode)).status, 404);
   const error = await view(brokenCode);
   assert.equal(error.status, 503);
@@ -128,7 +133,8 @@ test("public verification and protected documents with synthetic records", async
   assert.equal((await privateView(otherPatientsCode, ownHeader)).status, 404);
   const owned = await privateView(publicCode, ownHeader);
   assert.equal(owned.status, 200);
-  assert.equal(owned.body.patient.fullName, "Paciente ficticio");
+  assert.equal(owned.body.patient.fullName, "Identidad ficticia emitida");
+  assert.equal(owned.body.patient.age, 98);
   assert.equal(owned.body.document.diagnosis, "dato clínico simulado");
   assert.match(owned.headers.get("cache-control"), /no-store/);
   assert.equal((await privateView(legacyCode, ownHeader)).status, 200);
