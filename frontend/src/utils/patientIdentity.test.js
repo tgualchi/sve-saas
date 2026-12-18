@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { localDateString, ageFromBirthDate, patientIdentityPayload } from "./patientIdentity.js";
+import { localDateString, ageFromBirthDate, patientIdentityPayload, patientContactChanges } from "./patientIdentity.js";
 
 test("edad sin desplazar la fecha local, cumpleaños, bisiesto y fechas inválidas", () => {
   assert.equal(localDateString(new Date("2026-12-19T00:30:00Z")), "2026-12-18");
@@ -18,4 +18,11 @@ test("corregir identidad conserva ceros, normaliza separadores y valida los camb
     { full_name: "Persona de prueba", dni: "01234567", birth_date: "1990-05-01" });
   assert.equal(patientIdentityPayload({ full_name: "Persona de prueba", dni: "123", birth_date: "" }, original, today).dni, "123");
   assert.throws(() => patientIdentityPayload({ full_name: "Persona de prueba", dni: "ABC", birth_date: "" }, original, today), /DNI/);
+});
+
+test("contacto modifica solo lo editado y permite limpiar datos opcionales", () => {
+  assert.deepEqual(patientContactChanges({ phone: "  ", email: "Dato antiguo" },{phone: "+54 000",email: "Dato antiguo"}),{phone:null});
+  assert.deepEqual(patientContactChanges({ phone: "+54 000 111", email: " prueba@example.invalid " },{phone:null,email:null}),{phone:"+54 000 111",email:"prueba@example.invalid"});
+  assert.throws(() => patientContactChanges({phone:"",email:"sin arroba"},{}),/correo/);
+  assert.deepEqual(patientContactChanges({phone:"",email:""},{}),{});
 });

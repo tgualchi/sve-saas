@@ -37,3 +37,15 @@ export function patientIdentityPayload(form, original, today = localDateString()
   }
   return { full_name, dni: dni || null, birth_date };
 }
+
+export function patientContactChanges(form, original) {
+  const phone = form.phone.trim();
+  const email = form.email.trim();
+  const changed = {};
+  if (phone !== String(original.phone ?? "").trim()) changed.phone = phone || null;
+  if (email !== String(original.email ?? "").trim()) {
+    if (email && !/^[^\s@]+@[^\s@]+$/.test(email)) throw new Error("Ingresá un correo electrónico válido.");
+    changed.email = email || null;
+  }
+  return changed;
+}

@@ -2,13 +2,15 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../../services/supabase";
 import { useAuth } from "../../contexts/AuthContext";
-import { ageFromBirthDate, formatBirthDate, localDateString, patientIdentityPayload } from "../../utils/patientIdentity";
+import { ageFromBirthDate, formatBirthDate, localDateString, patientIdentityPayload, patientContactChanges } from "../../utils/patientIdentity";
 
 function editableData(patient = {}) {
   return {
     full_name: patient.full_name || "",
     dni: String(patient.dni ?? ""),
     birth_date: String(patient.birth_date ?? "").slice(0, 10),
+    phone: patient.phone || "",
+    email: patient.email || "",
     sex: patient.sex || "",
     health_coverage: patient.health_coverage || "",
     health_plan: patient.health_plan || "",
@@ -70,9 +72,9 @@ export default function Patient() {
     if (!patient || saving || !user?.id) return;
     setErrorMessage("");
     setSaved(false);
-    let identity;
+    let editedFields;
     try {
-      identity = patientIdentityPayload(form, patient);
+      editedFields = { ...patientIdentityPayload(form, patient), ...patientContactChanges(form, patient) };
     } catch (error) {
       setErrorMessage(error.message);
       return;
@@ -81,7 +83,7 @@ export default function Patient() {
     try {
       const { data, error } = await supabase.from("patients")
         .update({
-          ...identity,
+          ...editedFields,
           sex: form.sex || null,
           health_coverage: form.health_coverage.trim() || null,
           health_plan: form.health_plan.trim() || null,
@@ -158,8 +160,13 @@ export default function Patient() {
           {patient.full_name}
         </h1>
 
+        {!editing && <button onClick={() => { setForm(editableData(patient)); setSaved(false); setErrorMessage(""); setEditing(true); }} style={{ marginTop: 24, padding: "11px 18px", background: "#087f8c", color: "#fff", border: 0, borderRadius: 6, cursor: "pointer", fontWeight: "bold" }}>
+            Editar datos del paciente
+          </button>}
+
         <hr />
 
+        {!editing && <>
         <Info
           title="DNI"
           value={patient.dni}
@@ -189,20 +196,19 @@ export default function Patient() {
         <Info title="Cobertura" value={patient.health_coverage || "-"} />
         <Info title="Plan" value={patient.health_plan || "-"} />
         <Info title="N° de credencial" value={patient.credential_number || "-"} />
+        </>}
 
         {errorMessage && <p role="alert">{errorMessage}</p>}
         {saved && <p role="status">Cambios guardados en la ficha del paciente.</p>}
-        {!editing ? (
-          <button onClick={() => { setForm(editableData(patient)); setSaved(false); setErrorMessage(""); setEditing(true); }} style={{ marginTop: 24, padding: "11px 18px", background: "#087f8c", color: "#fff", border: 0, borderRadius: 6, cursor: "pointer", fontWeight: "bold" }}>
-            Editar datos del paciente
-          </button>
-        ) : (
+        {editing && (
           <form onSubmit={savePatient} style={{ marginTop: 25, paddingTop: 22, borderTop: "1px solid #e5e7eb" }}>
             <EditField label="Nombre y apellido" name="full_name" autoComplete="off" required value={form.full_name} onChange={handleChange} />
             <EditField label="DNI" name="dni" inputMode="numeric" autoComplete="off" value={form.dni} onChange={handleChange} />
             <EditField label="Fecha de nacimiento" name="birth_date" type="date" max={localDateString()} value={form.birth_date} onChange={handleChange} />
             <p aria-live="polite">Edad calculada: {editedAge === null ? "–" : `${editedAge} años`}</p>
             <p>Los datos nuevos se usan en próximas emisiones. No reemplazan la identidad guardada en documentos ya emitidos.</p>
+            <EditField label="Teléfono" name="phone" type="tel" autoComplete="off" value={form.phone} onChange={handleChange} />
+            <EditField label="Correo electrónico" name="email" inputMode="email" autoComplete="off" value={form.email} onChange={handleChange} />
             <EditSelect label="Sexo" name="sex" value={form.sex} onChange={handleChange} />
             <EditField label="Cobertura de salud" name="health_coverage" value={form.health_coverage} onChange={handleChange} />
             <EditField label="Plan" name="health_plan" value={form.health_plan} onChange={handleChange} />
