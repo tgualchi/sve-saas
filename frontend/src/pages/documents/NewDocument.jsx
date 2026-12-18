@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../../services/supabase";
+import { ageFromBirthDate } from "../../utils/patientIdentity";
 import { generatePublicCode } from "../../utils/generatePublicCode";
 
 export default function NewDocument() {
-  const { patientId } = useParams();
+  const { patientId, originalId } = useParams();
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
+  const [originalCode, setOriginalCode] = useState(null);
 
   const [patient, setPatient] = useState(null);
 
@@ -22,25 +25,50 @@ export default function NewDocument() {
   });
 
   useEffect(() => {
-    loadPatient();
-  }, []);
+    let current = true;
+    async function loadPatient() {
+      setLoading(true);
+      setOriginalCode(null);
+      let id = patientId;
+      if (originalId) {
+        const { data: original, error } = await supabase.from("documents")
+          .select("patient_id,public_code,status,voided_at,document_type,diagnosis,treatment,observations,license_from,license_to")
+          .eq("id", originalId).maybeSingle();
+        if (!current) return;
+        if (error || !original || original.voided_at ||
+            !["valid", "validado", "válido", "valido", "active", "activo"].includes(String(original.status).trim().toLowerCase())) {
+          alert("El documento no está disponible para reemplazar.");
+          navigate("/documents", { replace: true });
+          return;
+        }
+        id = original.patient_id;
+        setOriginalCode(original.public_code);
+        setForm((prev) => ({
+          document_type: original.document_type || prev.document_type,
+          diagnosis: original.diagnosis || "", treatment: original.treatment || "",
+          observations: original.observations || "",
+          license_from: original.license_from || "", license_to: original.license_to || ""
+        }));
+      }
+      const { data, error } = await supabase
+        .from("patients")
+        .select("*")
+        .eq("id", id)
+        .single();
 
-  async function loadPatient() {
-    const { data, error } = await supabase
-      .from("patients")
-      .select("*")
-      .eq("id", patientId)
-      .single();
+      if (!current) return;
+      if (error) {
+        alert("Paciente no encontrado.");
+        navigate("/patients");
+        return;
+      }
 
-    if (error) {
-      alert("Paciente no encontrado.");
-      navigate("/patients");
-      return;
+      setPatient(data);
+      setLoading(false);
     }
-
-    setPatient(data);
-    setLoading(false);
-  }
+    loadPatient();
+    return () => { current = false; };
+  }, [patientId, originalId, navigate]);
 
   function handleChange(e) {
     const { name, value } = e.target;
@@ -51,36 +79,38 @@ export default function NewDocument() {
     }));
   }
 
-  function calculateAge(date) {
-    if (!date) return "-";
-
-    const birth = new Date(date);
-    const today = new Date();
-
-    let age = today.getFullYear() - birth.getFullYear();
-
-    const month = today.getMonth() - birth.getMonth();
-
-    if (
-      month < 0 ||
-      (month === 0 && today.getDate() < birth.getDate())
-    ) {
-      age--;
-    }
-
-    return age;
-  }
-
   async function handleSubmit(e) {
     e.preventDefault();
 
+    if (submitting.current) return;
+    if (form.license_from && form.license_to && form.license_to < form.license_from) {
+      alert("La fecha de fin de licencia debe ser igual o posterior a la de inicio.");
+      return;
+    }
+    if (originalId && !window.confirm("¿Emitir el reemplazo? Se generará un QR nuevo. El QR anterior dejará de ser válido.")) return;
+    submitting.current = true;
     setSaving(true);
 
     try {
+      if (originalId) {
+        const { data, error } = await supabase.rpc("sve_replace_document", {
+          original_id: originalId, replacement_code: generatePublicCode(),
+          new_type: form.document_type, new_diagnosis: form.diagnosis, new_treatment: form.treatment,
+          new_observations: form.observations, new_license_from: form.license_from || null, new_license_to: form.license_to || null
+        });
+        if (error || !data) {
+          alert("No se pudo confirmar el reemplazo. Revisá el listado antes de volver a intentarlo.");
+          return;
+        }
+        navigate(`/documents/preview/${data}`, { replace: true });
+        return;
+      }
 
       const {
         data: { user }
       } = await supabase.auth.getUser();
+
+      if (!user) { alert("Iniciá sesión para emitir un documento."); return; }
 
       const {
         data: professional,
@@ -123,13 +153,11 @@ export default function NewDocument() {
 
     } catch (err) {
 
-      console.error(err);
-
-      alert("Error al emitir el documento.");
-
+      alert(originalId ? "No se pudo confirmar el reemplazo. Revisá el listado antes de volver a intentarlo." : "Error al emitir el documento.");
+    } finally {
+      submitting.current = false;
+      setSaving(false);
     }
-
-    setSaving(false);
   }
 
   if (loading) {
@@ -171,7 +199,8 @@ export default function NewDocument() {
           boxShadow: "0 3px 12px rgba(0,0,0,.08)"
         }}
       >
-        <h1>Nuevo Documento</h1>
+        <h1>{originalId ? "Corregir y reemplazar" : "Nuevo Documento"}</h1>
+        {originalId && <p>Original: {originalCode}. Solo al emitir se invalida su QR. El reemplazo toma el nombre, DNI y nacimiento actuales de la ficha.</p>}
 
         <hr />
 
@@ -187,7 +216,7 @@ export default function NewDocument() {
 
           <br />
 
-          Edad: {calculateAge(patient.birth_date)} años
+          Edad: {ageFromBirthDate(patient.birth_date) ?? "-"} años
 
         </p>
 
@@ -295,7 +324,7 @@ export default function NewDocument() {
           >
             {saving
               ? "Emitiendo..."
-              : "Emitir Documento"}
+              : originalId ? "Emitir reemplazo" : "Emitir Documento"}
           </button>
         </div>
 

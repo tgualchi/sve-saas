@@ -143,7 +143,7 @@ async function findPublicDocument(req, res) {
 
   try {
     const modern = await supabase.from("documents")
-      .select("public_code,status,issued_at,professional_id,voided_at")
+      .select("public_code,status,issued_at,professional_id,voided_at,replaced_by_code")
       .eq("public_code", code)
       .maybeSingle();
     if (modern.error) return lookupUnavailable(res, "public-document", modern.error);
@@ -172,7 +172,7 @@ async function findPublicDocument(req, res) {
 
     return res.json(publicValidationResponse({
       code: row.public_code || row.code,
-      status: row.voided_at ? "anulado" : row.status,
+      status: row.replaced_by_code && row.voided_at ? "reemplazado" : row.voided_at ? "anulado" : row.status,
       issuer: professional?.full_name || row.issuer,
       licenseNumber: professional?.license_number,
       issuedAt: row.issued_at
@@ -227,7 +227,7 @@ app.get("/api/documents/private/:code", async (req, res) => {
     return res.json({
       code: document.public_code,
       legacyCode: null,
-      status: document.voided_at ? "anulado" : normalizeStatus(document.status),
+      status: document.replaced_by_code && document.voided_at ? "reemplazado" : document.voided_at ? "anulado" : normalizeStatus(document.status),
       issuedAt: document.issued_at,
       createdAt: document.created_at || null,
       pdfUrl: document.pdf_url || document.document_url || null,

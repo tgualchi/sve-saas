@@ -38,6 +38,7 @@ function licenseDays(from, to) {
 function statusConfig(value) {
   const status = String(value || "").toLowerCase();
   if (status === "valid") return { label: "VÁLIDO", icon: "✓", color: "#059669", soft: "#ecfdf5", border: "#86efac" };
+  if (status === "reemplazado") return { label: "REEMPLAZADO", icon: "!", color: "#c2410c", soft: "#fff7ed", border: "#fdba74" };
   if (status === "revoked") return { label: "REVOCADO", icon: "!", color: "#dc2626", soft: "#fef2f2", border: "#fca5a5" };
   if (["anulado", "annulled", "canceled", "cancelled"].includes(status)) return { label: "ANULADO", icon: "!", color: "#c2410c", soft: "#fff7ed", border: "#fdba74" };
   return { label: "SIN ESTADO", icon: "?", color: "#475569", soft: "#f8fafc", border: "#cbd5e1" };

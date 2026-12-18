@@ -570,7 +570,8 @@ function VerifiedDocumentCard({ certificate, onReset }) {
 
 function SpecialStatusDocumentCard({ certificate, onReset }) {
   const isRevoked = String(certificate.status).toLowerCase() === "revoked";
-  const statusLabel = isRevoked ? "REVOCADO" : "ANULADO";
+  const isReplaced = certificate.status === "reemplazado";
+  const statusLabel = isReplaced ? "REEMPLAZADO" : isRevoked ? "REVOCADO" : certificate.status === "anulado" ? "ANULADO" : "NO VIGENTE";
 
   return (
     <article className="verificationCard invalidCard">
@@ -595,7 +596,7 @@ function SpecialStatusDocumentCard({ certificate, onReset }) {
       </div>
 
       <p className="invalidMessage">
-        El código existe en SVE, pero el documento fue {isRevoked ? "revocado" : "anulado"} y no debe aceptarse como válido.
+        {isReplaced ? "Este documento fue reemplazado. Solicitá la nueva versión al profesional emisor." : "El documento está registrado, pero no debe aceptarse como válido."}
       </p>
 
       <div className="privacyNotice">
@@ -789,6 +790,11 @@ createRoot(document.getElementById("root")).render(
   }
 />
 
+
+<Route
+  path="/documents/:originalId/replace"
+  element={<ProtectedRoute><NewDocument /></ProtectedRoute>}
+/>
 
 <Route
   path="/documents/new/:patientId"

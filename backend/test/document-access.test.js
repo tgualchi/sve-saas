@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 const publicCode = "T3ST-ABCD-2345-ZYXW";
 const revokedCode = "T3ST-REVK-2345-ZYXW";
+const replacedCode = "T3ST-REPL-2345-ZYXW";
 const voidedCode = "T3ST-VOID-2345-ZYXW";
 const brokenCode = "T3ST-FAIL-2345-ZYXW";
 const missingCode = "T3ST-NONE-2345-ZYXW";
@@ -19,14 +20,15 @@ const patients = [
   { id: "patient-1", professional_id: "prof-1", full_name: "Paciente ficticio", dni: "FICTICIO" },
   { id: "patient-2", professional_id: "prof-2", full_name: "No corresponde", dni: "NO COMPARTIR" }
 ];
-const docs = [publicCode, revokedCode, otherPatientsCode, voidedCode].map((code) => ({
+const docs = [publicCode, revokedCode, otherPatientsCode, voidedCode, replacedCode].map((code) => ({
   public_code: code,
   status: code === revokedCode ? "revocado" : "valido",
   issued_at: future,
   professional_id: prof.id,
   patient_id: code === otherPatientsCode ? "patient-2" : "patient-1",
   patient_identity_snapshot: { full_name: "Identidad ficticia emitida", dni: "FICTICIO EMITIDO", birth_date: "2000-01-02" },
-  voided_at: code === voidedCode ? future : null,
+  voided_at: [voidedCode, replacedCode].includes(code) ? future : null,
+  replaced_by_code: code === replacedCode ? publicCode : null,
   diagnosis: "dato clínico simulado",
   document_url: "https://example.invalid/original-privado.pdf"
 }));
@@ -111,6 +113,11 @@ test("public verification and protected documents with synthetic records", async
   assert.equal(unavailable.status, 503);
   assert.equal(unavailable.headers.get("access-control-allow-origin"), origin);
 
+  const replaced = await view(replacedCode);
+  assert.equal(replaced.body.status, "reemplazado");
+  assert.equal(replaced.body.valid, false);
+  assert.equal(replaced.body.replaced_by_code, undefined);
+  assert.equal(JSON.stringify(replaced.body).includes(publicCode), false);
   const good = await view(publicCode.toLowerCase());
   assert.equal(good.status, 200);
   assert.equal(good.body.valid, true);

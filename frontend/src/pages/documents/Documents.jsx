@@ -15,6 +15,8 @@ export default function Documents() {
   const [busyId, setBusyId] = useState(null);
   const [notice, setNotice] = useState(null);
 
+  const canReplace = (d) => Object.hasOwn(d, "replaced_by_code") && !d.voided_at && ["valid", "validado", "válido", "valido", "activo", "active"].includes(String(d.status || "").trim().toLowerCase());
+
   async function annulDocument(document) {
     if (busyId || !document.id || !document.professional_id || document.voided_at) return;
     if (!window.confirm("¿Anular este documento? Su código dejará de ser válido y quedará un registro. Esta acción no se puede deshacer.")) return;
@@ -30,7 +32,7 @@ export default function Documents() {
         return;
       }
       setDocuments((current) => current.map((row) => row.id === data.id ? { ...row, voided_at: data.voided_at } : row));
-      setNotice({ text: "Documento anulado. Podés consultarlo en «Mostrar anulados»." });
+      setNotice({ text: "Documento anulado. Podés consultarlo en «Mostrar anulados y reemplazados»." });
     } catch {
       setNotice({ error: true, text: "No se pudo confirmar la anulación. Recargá el listado para comprobar el estado." });
     } finally {
@@ -94,7 +96,7 @@ export default function Documents() {
     return rows.filter((document) => {
       const publicCode = document.public_code?.toLowerCase() || "";
       const documentType = document.document_type?.toLowerCase() || "";
-      const status = document.voided_at ? "anulado" : document.status?.toLowerCase() || "";
+      const status = document.voided_at ? (document.replaced_by_code ? "reemplazado" : "anulado") : document.status?.toLowerCase() || "";
       const patientName = (document.patient_identity_snapshot || document.patients)?.full_name?.toLowerCase() || "";
       const patientDni = String((document.patient_identity_snapshot || document.patients)?.dni ?? "");
 
@@ -176,7 +178,7 @@ export default function Documents() {
 
       <label style={{ display: "inline-flex", gap: 8, margin: "8px 0 18px" }}>
         <input type="checkbox" checked={showAnnulled} onChange={(event) => setShowAnnulled(event.target.checked)} />
-        Mostrar anulados
+        Mostrar anulados y reemplazados
       </label>
       {notice && <p role={notice.error ? "alert" : "status"}>{notice.text}</p>}
 
@@ -235,7 +237,7 @@ export default function Documents() {
                           : "documents-status documents-status-invalid"
                       }
                     >
-                      {document.voided_at ? "ANULADO" : document.status || "-"}
+                      {document.voided_at ? (document.replaced_by_code ? "REEMPLAZADO" : "ANULADO") : document.status || "-"}
                     </span>
                   </td>
 
@@ -249,6 +251,16 @@ export default function Documents() {
                       }}
                     >
                       Editar
+                    </button>}
+                    {canReplace(document) && <button type="button"
+                      className="documents-edit-button" style={{ marginLeft: 8 }} disabled={Boolean(busyId)}
+                      onClick={(event) => { event.stopPropagation(); navigate(`/documents/${document.id}/replace`); }}>
+                      Corregir y reemplazar
+                    </button>}
+                    {document.replaced_by_code && <button type="button"
+                      className="documents-edit-button"
+                      onClick={(event) => { event.stopPropagation(); navigate(`/documents/preview/${document.replaced_by_code}`); }}>
+                      Ver reemplazo
                     </button>}
                     {!document.voided_at && <button type="button"
                       className="documents-edit-button" style={{ marginLeft: 8 }}

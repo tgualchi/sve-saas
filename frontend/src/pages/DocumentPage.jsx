@@ -7,7 +7,8 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
 const STATUS = {
   valid: "Válido",
   revoked: "Revocado",
-  anulado: "Anulado"
+  anulado: "Anulado",
+  reemplazado: "Reemplazado"
 };
 
 export default function DocumentPage({ privateView = false }) {
@@ -85,6 +86,7 @@ export default function DocumentPage({ privateView = false }) {
         <dt>Emisor</dt><dd>{data.issuer || "No informado"}</dd>
         {data.licenseNumber && <><dt>Matrícula</dt><dd>{data.licenseNumber}</dd></>}
       </dl>
+      {data.status === "reemplazado" && <p>Este documento ya no es válido. Solicitá la nueva versión al profesional emisor.</p>}
       <p>Esta vista no muestra el contenido del informe ni datos del paciente.</p>
       <Link to="/#validar">Volver al validador</Link>
     </main>
