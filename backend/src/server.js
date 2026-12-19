@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { createHash, randomBytes } from "node:crypto";
 import express from "express";
 import cors from "cors";
 import { createClient } from "@supabase/supabase-js";
@@ -186,35 +187,122 @@ app.post("/api/validate", findPublicDocument);
 app.get("/api/documents/public/:code", findPublicDocument);
 app.get("/api/certificates/:code", findPublicDocument);
 
-app.get("/api/documents/private/:code", async (req, res) => {
+function validGrantDocument(document) {
+  return document && !document.voided_at && !document.replaced_by_code && isValidStatus(document.status);
+}
+
+const accessHash = code => createHash("sha256").update(code, "utf8").digest("hex");
+const missingAccess = res => res.status(404).json({found:false,valid:false,error:"Este acceso no está disponible o venció. Pedí otra copia al profesional."});
+async function findAccess(value) {
+  const code = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!/^SVE(?:-[A-F0-9]{4}){8}$/.test(code)) return {};
+  const grant = await supabase.from("document_access_codes").select("document_id")
+    .eq("code_hash", accessHash(code)).gt("expires_at",new Date().toISOString()).is("revoked_at",null).maybeSingle();
+  if (grant.error || !grant.data) return {error:grant.error};
+  const row = await supabase.from("documents").select("id,public_code,professional_id,status,issued_at,voided_at,replaced_by_code")
+    .eq("id",grant.data.document_id).maybeSingle();
+  return {error:row.error, data:validGrantDocument(row.data) ? row.data : null};
+}
+
+app.post("/api/document-access/verify", async (req,res) => {
+  res.set("Cache-Control","private, no-store");
+  try {
+    const {data,error} = await findAccess(req.body?.code);
+    if (error) return lookupUnavailable(res,"access-verify",error);
+    if (!data) return missingAccess(res);
+    const issuer = await supabase.from("professionals").select("full_name,license_number")
+      .eq("id",data.professional_id).maybeSingle();
+    if (issuer.error) return lookupUnavailable(res,"access-issuer",issuer.error);
+    return res.json(publicValidationResponse({code:data.public_code,status:data.status,issuedAt:data.issued_at,
+      issuer:issuer.data?.full_name,licenseNumber:issuer.data?.license_number}));
+  } catch (error) { return lookupUnavailable(res,"access-verify",error); }
+});
+
+app.all("/api/documents/private/:code/access", async (req, res) => {
   res.set("Cache-Control", "private, no-store");
+  if (!["GET", "POST", "DELETE"].includes(req.method)) return res.sendStatus(405);
   const code = readPublicCode(req.params.code);
   const token = req.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
-  if (!token) return res.status(401).json({ error: "Iniciá sesión para ver el documento." });
-  if (!code) return res.status(400).json({ error: "Formato de código inválido." });
+  if (!token) return res.sendStatus(401);
+  if (!code) return res.sendStatus(400);
+  try {
+    const { data: auth, error } = await supabase.auth.getUser(token);
+    if (error || !auth?.user) return res.sendStatus(401);
+    const owner = await supabase.from("professionals").select("id").eq("auth_user_id", auth.user.id).maybeSingle();
+    if (owner.error) return lookupUnavailable(res, "access-owner", owner.error);
+    if (!owner.data) return res.sendStatus(404);
+    const document = await supabase.from("documents")
+      .select("id,status,voided_at,replaced_by_code").eq("public_code", code)
+      .eq("professional_id", owner.data.id).maybeSingle();
+    if (document.error) return lookupUnavailable(res, "access-document", document.error);
+    if (!document.data || (req.method === "POST" && !validGrantDocument(document.data))) return res.sendStatus(404);
+    const id = document.data.id;
+    if (req.method === "GET") {
+      const result = await supabase.from("document_access_codes").select("id,created_at,expires_at")
+        .eq("document_id", id).gt("expires_at", new Date().toISOString()).is("revoked_at",null).order("created_at",{ascending:false}).limit(100);
+      if (result.error) return lookupUnavailable(res, "access-list", result.error);
+      return res.json({ grants: result.data });
+    }
+    if (req.method === "DELETE") {
+      const accessId = req.body?.id;
+      if (typeof accessId !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(accessId)) return res.sendStatus(400);
+      const result = await supabase.from("document_access_codes").update({revoked_at:new Date().toISOString()})
+        .eq("document_id",id).eq("id",accessId).is("revoked_at",null);
+      if (result.error) return lookupUnavailable(res,"access-revoke",result.error);
+      return res.sendStatus(204);
+    }
+    const printed = "SVE-" + randomBytes(16).toString("hex").toUpperCase().match(/.{4}/g).join("-");
+    const expires = new Date(Date.now() + 30*24*60*60*1000).toISOString();
+    const result = await supabase.from("document_access_codes").insert({document_id:id,code_hash:accessHash(printed),expires_at:expires})
+      .select("id").single();
+    if (result.error) return lookupUnavailable(res,"access-create",result.error);
+    return res.status(201).json({code:printed,expiresAt:expires,id:result.data.id});
+  } catch (error) { return lookupUnavailable(res, "access-operation", error); }
+});
 
-  const { data: auth, error: authError } = await supabase.auth.getUser(token);
-  if (authError || !auth?.user) {
-    return res.status(401).json({ error: "La sesión no es válida o venció." });
+app.get("/api/documents/private/:code", renderDocument);
+app.post("/api/document-access/open", renderDocument);
+
+async function renderDocument(req,res) {
+  res.set("Cache-Control","private, no-store");
+  const code = readPublicCode(req.params.code);
+  const shared = req.method === "POST";
+  const token = req.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+  let owner;
+  let document;
+  if (shared) {
+    const candidate = await findAccess(req.body?.code);
+    if (candidate.error) return lookupUnavailable(res,"shared-code",candidate.error);
+    if (!candidate.data) return missingAccess(res);
+    owner = await supabase.from("professionals")
+      .select("id,full_name,profession,license_number,specialty,institution,signature_url,logo_url")
+      .eq("id", candidate.data.professional_id).maybeSingle();
+    if (owner.error) return lookupUnavailable(res, "shared-issuer", owner.error);
+    if (!owner.data) return res.status(404).json({ error: "Acceso no disponible." });
+    const result = await supabase.from("documents")
+      .select("id,public_code,professional_id,patient_id,patient_identity_snapshot,status,voided_at,replaced_by_code,issued_at,created_at,document_type,diagnosis,treatment,observations,license_from,license_to,document_body")
+      .eq("id", candidate.data.id).eq("professional_id", owner.data.id).maybeSingle();
+    if (result.error) return lookupUnavailable(res, "shared-read", result.error);
+    if (!validGrantDocument(result.data)) return res.status(404).json({ error: "Acceso no disponible." });
+    document = result.data;
+  } else {
+    if (!token) return res.status(401).json({error:"Iniciá sesión para ver el documento."});
+    if (!code) return res.status(400).json({error:"Formato de código inválido."});
+    const {data:auth,error:authError} = await supabase.auth.getUser(token);
+    if (authError || !auth?.user) return res.status(401).json({error:"La sesión no es válida o venció."});
+    owner = await supabase.from("professionals").select("*").eq("auth_user_id", auth.user.id).maybeSingle();
+    if (owner.error) return lookupUnavailable(res, "private-owner", owner.error);
+    if (!owner.data) return res.status(404).json({ error: "Documento no encontrado." });
+    const result = await supabase.from("documents").select("*")
+      .eq("public_code", code).eq("professional_id", owner.data.id).maybeSingle();
+    if (result.error) return lookupUnavailable(res, "private-document", result.error);
+    document = result.data;
   }
-  const owner = await supabase.from("professionals")
-    .select("*").eq("auth_user_id", auth.user.id).maybeSingle();
-  if (owner.error) return lookupUnavailable(res, "private-owner", owner.error);
-  if (!owner.data) return res.status(404).json({ error: "Documento no encontrado." });
-
-  const { data: document, error: documentError } = await supabase
-    .from("documents")
-    .select("*")
-    .eq("public_code", code)
-    .eq("professional_id", owner.data.id)
-    .maybeSingle();
-  if (documentError) return lookupUnavailable(res, "private-document", documentError);
-
   if (document) {
     const professional = owner.data;
     let patient = null;
     if (document.patient_id) {
-      const match = await supabase.from("patients").select("*")
+      const match = await supabase.from("patients").select(shared ? "full_name,dni,birth_date,sex,health_coverage,health_plan,credential_number" : "*")
         .eq("id", document.patient_id)
         .eq("professional_id", professional.id)
         .maybeSingle();
@@ -223,6 +311,11 @@ app.get("/api/documents/private/:code", async (req, res) => {
       patient = match.data;
     }
 
+    if (shared) {
+      const fresh = await findAccess(req.body?.code);
+      if (fresh.error) return lookupUnavailable(res,"shared-recheck",fresh.error);
+      if (fresh.data?.id !== document.id) return missingAccess(res);
+    }
     const identity = document.patient_identity_snapshot || patient;
     return res.json({
       code: document.public_code,
@@ -230,7 +323,7 @@ app.get("/api/documents/private/:code", async (req, res) => {
       status: document.replaced_by_code && document.voided_at ? "reemplazado" : document.voided_at ? "anulado" : normalizeStatus(document.status),
       issuedAt: document.issued_at,
       createdAt: document.created_at || null,
-      pdfUrl: document.pdf_url || document.document_url || null,
+      pdfUrl: shared ? null : (document.pdf_url || document.document_url || null),
       professional: professional
         ? {
             id: professional.id,
@@ -329,7 +422,7 @@ app.get("/api/documents/private/:code", async (req, res) => {
       observations: data.observations || ""
     }
   });
-});
+}
 
 app.post("/api/payments/checkout", async (req, res) => {
 

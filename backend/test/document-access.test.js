@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -21,6 +22,7 @@ const patients = [
   { id: "patient-2", professional_id: "prof-2", full_name: "No corresponde", dni: "NO COMPARTIR" }
 ];
 const docs = [publicCode, revokedCode, otherPatientsCode, voidedCode, replacedCode].map((code) => ({
+  id: `doc-${code}`,
   public_code: code,
   status: code === revokedCode ? "revocado" : "valido",
   issued_at: future,
@@ -30,14 +32,20 @@ const docs = [publicCode, revokedCode, otherPatientsCode, voidedCode, replacedCo
   voided_at: [voidedCode, replacedCode].includes(code) ? future : null,
   replaced_by_code: code === replacedCode ? publicCode : null,
   diagnosis: "dato clínico simulado",
+  treatment: "Medicación ficticia", license_to: "2099-01-31",
   document_url: "https://example.invalid/original-privado.pdf"
 }));
 const legacy = { code: legacyCode, public_code: null, status: "valid", issued_at: future, issuer: "Emisor ficticio", professional_id: prof.id, holder_name: "Titular ficticio" };
 const ownHeader = { Authorization: "Bearer test-owner" };
 const wrongHeader = { Authorization: "Bearer test-other" };
 
-test("public verification and protected documents with synthetic records", async (t) => {
-  const mock = createServer((req, res) => {
+test("public validation, protected preview and revocable printed codes with synthetic records", async (t) => {
+  const hash = code => createHash("sha256").update(code).digest("hex");
+  const printed = Array.from({length:6}, (_,i)=> "SVE-" + (i+1).toString(16).padStart(4,"0") + "-0000".repeat(7));
+  const grants = [publicCode,publicCode,publicCode,replacedCode,voidedCode,otherPatientsCode].map((code,i)=>({
+    document_id:`doc-${code}`,code_hash:hash(printed[i]),expires_at:i===1?"2000-01-01":future,revoked_at:i===2?"2000-01-01":null
+  }));
+  const mock = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const json = (body, status = 200) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -47,6 +55,10 @@ test("public verification and protected documents with synthetic records", async
     if (url.pathname === "/auth/v1/user") {
       if (req.headers.authorization === "Bearer test-owner") return json({ id: "user-1" });
       if (req.headers.authorization === "Bearer test-other") return json({ id: "user-2" });
+      if (req.headers.authorization === "Bearer test-reader") return json({ id: "reader-1", email: "READER@example.invalid", email_confirmed_at: "2026-12-01" });
+      if (req.headers.authorization === "Bearer test-unverified") return json({ id: "reader-2", email: "reader@example.invalid" });
+      if (req.headers.authorization === "Bearer test-stranger") return json({ id: "reader-3", email: "stranger@example.invalid", email_confirmed_at: "2026-12-01" });
+      if (req.headers.authorization === "Bearer test-expired") return json({ id: "reader-4", email: "expired@example.invalid", email_confirmed_at: "2026-12-01" });
       return json({ message: "Invalid credentials" }, 401);
     }
 
@@ -55,9 +67,25 @@ test("public verification and protected documents with synthetic records", async
       return json({ message: "synthetic provider error should not be returned", code: "XX000" }, 500);
     }
 
-    const fixture = { documents: docs, certificates: [legacy], professionals: [prof, second], patients }[table] || [];
-    const filter = [...url.searchParams].filter(([, value]) => value.startsWith("eq."));
-    const rows = fixture.filter((row) => filter.every(([key, value]) => String(row[key]) === value.slice(3)));
+    if (table === "document_access_codes" && req.method === "POST") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const row = {...JSON.parse(body), id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", revoked_at: null};
+      grants.push(row);
+      return json({id:row.id},201);
+    }
+    if (table === "document_access_codes" && req.method === "PATCH") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const row = grants.find(x => `eq.${x.id}` === url.searchParams.get("id") && `eq.${x.document_id}` === url.searchParams.get("document_id"));
+      if (row) Object.assign(row,JSON.parse(body));
+      res.writeHead(204);
+      return res.end();
+    }
+    const fixture = { documents: docs, certificates: [legacy], professionals: [prof, second], patients, document_access_codes: grants }[table] || [];
+    const filter = [...url.searchParams].filter(([, value]) => /^(eq|gt|is)\./.test(value));
+    const rows = fixture.filter(row => filter.every(([key, value]) => value.startsWith("eq.")
+      ? String(row[key]) === value.slice(3) : value === "is.null" ? row[key] === null : String(row[key]) > value.slice(3)));
     const selected = url.searchParams.get("select");
     return json(selected === "*" ? rows : rows.map((row) =>
       Object.fromEntries((selected || "").split(",").filter((field) => field in row).map((field) => [field, row[field]]))));
@@ -145,4 +173,35 @@ test("public verification and protected documents with synthetic records", async
   assert.equal(owned.body.document.diagnosis, "dato clínico simulado");
   assert.match(owned.headers.get("cache-control"), /no-store/);
   assert.equal((await privateView(legacyCode, ownHeader)).status, 200);
+  const shared = (code, action = "open") => call("/api/document-access/" + action, {
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})
+  });
+  assert.equal((await shared(publicCode)).status,404);
+  const proof = await shared(printed[0], "verify");
+  assert.equal(proof.body.valid,true);
+  assert.equal(proof.body.code,publicCode);
+  assert.doesNotMatch(JSON.stringify(proof.body), /Identidad|Medicación|SVE-0000/);
+  for(const unavailable of printed.slice(1)) assert.equal((await shared(unavailable)).status,404);
+  const permitted = await shared(printed[0].toLowerCase());
+  assert.equal(permitted.status,200);
+  assert.equal(permitted.body.patient.fullName,"Identidad ficticia emitida");
+  assert.equal(permitted.body.document.treatment,"Medicación ficticia");
+  assert.equal(permitted.body.document.licenseTo,"2099-01-31");
+  assert.equal(permitted.body.pdfUrl,null);
+  assert.match(permitted.headers.get("cache-control"),/no-store/);
+  const issuePath = base + "/api/documents/private/" + publicCode + "/access";
+  assert.equal((await fetch(issuePath,{method:"POST",headers:wrongHeader})).status,404);
+  const stamp = Date.now();
+  const issue = await fetch(issuePath,{method:"POST",headers:ownHeader});
+  assert.equal(issue.status,201);
+  const created = await issue.json();
+  assert.match(created.code,/^SVE(?:-[A-F0-9]{4}){8}$/);
+  assert.ok(Math.abs(Date.parse(created.expiresAt)-stamp-30*86400000)<2000);
+  const stored = grants.find(g=>g.id===created.id);
+  assert.equal(stored.code_hash, hash(created.code));
+  assert.ok(!Object.values(stored).includes(created.code));
+  assert.equal((await shared(created.code)).status,200);
+  const revoke = await fetch(issuePath,{method:"DELETE",headers:{...ownHeader,"Content-Type":"application/json"},body:JSON.stringify({id:created.id})});
+  assert.equal(revoke.status,204);
+  assert.equal((await shared(created.code)).status,404);
 });

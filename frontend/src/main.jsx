@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import "./styles.css";
 import DocumentPage from "./pages/DocumentPage";
+import DocumentTemplate from "./components/DocumentTemplate";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -105,18 +106,47 @@ function App() {
   const [code, setCode] = useState("");
   const [validation, setValidation] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [opened, setOpened] = useState(null);
+  const [openError, setOpenError] = useState("");
+  const [opening, setOpening] = useState(false);
+  useEffect(() => {
+    const clear = () => { setCode(""); setOpened(null); setValidation(null); };
+    window.addEventListener("pagehide",clear);
+    return () => window.removeEventListener("pagehide",clear);
+  }, []);
+
+  async function openReport() {
+    if (opening || !validation?.accessCode) return;
+    setOpening(true);
+    setOpenError("");
+    try {
+      const response = await fetch(`${API_URL}/api/document-access/open`, {
+        method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({code:validation.accessCode})
+      });
+      if (!response.ok) throw Error(response.status === 404 ? "Este código venció o fue revocado." : "No se pudo abrir el certificado.");
+      const data = await response.json();
+      if (!data.document) throw Error("No se pudo abrir el certificado.");
+      setOpened(data);
+    } catch (error) { setOpenError(error.message); }
+    finally { setOpening(false); }
+  }
 
  async function validateDocument(e) {
   e.preventDefault();
 
-  const normalized = normalizeCode(code);
+  const printed = code.trim().toUpperCase();
+  const accessCode = /^SVE(?:-[A-F0-9]{4}){8}$/.test(printed) ? printed : null;
+  const normalized = accessCode || normalizeCode(code);
+  if (opening) return;
+  setOpenError("");
 
   if (!normalized) {
     setValidation({
       type: "error",
       title: "Documento no encontrado",
       message: "El código ingresado no corresponde a un documento válido.",
-      code: code.trim() || "-",
+      code: /^SVE/i.test(printed) ? "Código de acceso" : (code.trim() || "-"),
       validatedAt: formatValidationDate()
     });
     return;
@@ -126,7 +156,8 @@ function App() {
   setValidation(null);
 
   try {
-    const response = await fetch(`${API_URL}/api/validate`, {
+    const response = await fetch(`${API_URL}${accessCode ? "/api/document-access/verify" : "/api/validate"}`, {
+      cache: "no-store",
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -146,7 +177,7 @@ function App() {
           status: data.status,
           issuer: data.issuer,
           licenseNumber: data.licenseNumber,
-          verifiedBy: "SVE, REFEPS y ReNaPDiS",
+          verifiedBy: "Registro de SVE",
           validatedAt: formatValidationDate(),
           documentUrl: data.documentUrl
         }
@@ -161,7 +192,7 @@ function App() {
         message:
           data.error || data.message ||
           "El documento no existe o fue eliminado del sistema.",
-        code: normalized,
+        code: accessCode ? "Código de acceso" : normalized,
         validatedAt: formatValidationDate()
       });
 
@@ -171,12 +202,13 @@ function App() {
     setValidation({
       type: "success",
       title: "Documento auténtico",
+      accessCode,
       certificate: {
         code: data.code,
         status: data.status,
         issuer: data.issuer,
         licenseNumber: data.licenseNumber,
-        verifiedBy: "SVE, REFEPS y ReNaPDiS",
+        verifiedBy: "Registro de SVE",
         validatedAt: formatValidationDate(),
         documentUrl: data.documentUrl
       }
@@ -187,7 +219,7 @@ function App() {
       title: "Error de conexión",
       message:
         "No fue posible comunicarse con el servidor de validación.",
-      code: normalized,
+      code: accessCode ? "Código de acceso" : normalized,
       validatedAt: formatValidationDate()
     });
   } finally {
@@ -196,6 +228,8 @@ function App() {
 }
 
   function resetValidation() {
+    if (opening) return;
+    setOpenError("");
     setCode("");
     setValidation(null);
     setLoading(false);
@@ -221,6 +255,8 @@ function App() {
       alert("No se pudo iniciar el pago. Verifique la configuración del backend.");
     }
   }
+
+  if (opened) return <main><button type="button" className="sveCloseAccess" onClick={() => { setOpened(null); resetValidation(); }}>Cerrar certificado</button><style>{`@media print { .sveCloseAccess { display:none !important; } }`}</style><DocumentTemplate documentData={opened} /></main>;
 
   return (
     <>
@@ -275,7 +311,7 @@ function App() {
 
               <p className="lead">
                 SVE permite verificar certificados, informes y constancias mediante
-                código QR o código único validado por REFEPS y ReNaPDiS, sin exponer datos sensibles del titular ni
+                código QR o código único registrado en SVE, sin exponer datos sensibles del titular ni
                 datos profesionales en la validación pública-
               </p>
 
@@ -349,10 +385,11 @@ function App() {
                   onChange={(e) => setCode(e.target.value)}
                   placeholder="A7KF-93XD-LP4Q-82WM"
                   autoComplete="off"
-                  disabled={loading}
+                  spellCheck={false}
+                  disabled={loading || opening}
                 />
 
-                <button className="btn primary" disabled={loading}>
+                <button className="btn primary" disabled={loading || opening}>
                   {loading ? (
                     <>
                       <Loader2 className="spin" size={18} />
@@ -383,6 +420,9 @@ function App() {
                 <VerifiedDocumentCard
                   certificate={validation.certificate}
                   onReset={resetValidation}
+                  onOpen={validation.accessCode ? openReport : undefined}
+                  openError={openError}
+                  opening={opening}
                 />
               )}
 
@@ -403,7 +443,7 @@ function App() {
         <section id="seguridad" className="section dark">
           <div className="container">
             <p className="kicker">Seguridad</p>
-            <h2>Diseñado para reducir falsificaciones y proteger datos sensibles validado por REFEPS y ReNaPDiS .</h2>
+            <h2>Diseñado para verificar documentos y proteger datos sensibles.</h2>
 
             <div className="featureGrid">
               <Feature
@@ -515,7 +555,7 @@ function App() {
   );
 }
 
-function VerifiedDocumentCard({ certificate, onReset }) {
+function VerifiedDocumentCard({ certificate, onReset, onOpen, opening, openError }) {
   return (
     <article className="verificationCard verifiedCard">
       <div className="verificationHeader">
@@ -525,7 +565,7 @@ function VerifiedDocumentCard({ certificate, onReset }) {
 
         <div>
           <p className="eyebrow">Documento auténtico</p>
-          <h3>Este documento fue verificado correctamente por SVE / REFEPS y ReNaPDiS.</h3>
+          <h3>El código corresponde a un documento válido en el registro de SVE.</h3>
         </div>
       </div>
 
@@ -546,6 +586,7 @@ function VerifiedDocumentCard({ certificate, onReset }) {
         sin mostrar datos del paciente, diagnóstico ni contenido clínico.
       </div>
 
+      {openError && <p role="alert">{openError}</p>}
       <div className="verificationActions">
         {certificate.documentUrl && (
           <a
@@ -559,7 +600,8 @@ function VerifiedDocumentCard({ certificate, onReset }) {
           </a>
         )}
 
-        <button type="button" className="btn secondary" onClick={onReset}>
+        {onOpen && <button type="button" className="btn primary" onClick={onOpen} disabled={opening}>{opening ? "Abriendo…" : "Ver más"}</button>}
+        <button type="button" className="btn secondary" onClick={onReset} disabled={opening}>
           <RotateCcw size={18} />
           Validar otro documento
         </button>
@@ -638,7 +680,6 @@ function InvalidDocumentCard({ validation, onReset }) {
       <div className="verificationGrid">
         <ValidationRow label="Código ingresado" value={validation.code} />
         <ValidationRow label="Estado" value="NO VALIDADO" danger />
-        <ValidationRow label="Verificado por" value="validado por REFEPS y ReNaPDiS" />
         <ValidationRow
           label="Fecha y hora de validación"
           value={validation.validatedAt}
