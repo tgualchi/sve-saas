@@ -21,6 +21,7 @@ import {
   BadgeCheck
 } from "lucide-react";
 import "./styles.css";
+import { takeQrAccessCode } from "./printed-access.js";
 import DocumentPage from "./pages/DocumentPage";
 import DocumentTemplate from "./components/DocumentTemplate";
 import Login from "./pages/Login";
@@ -101,13 +102,22 @@ function formatIssuer(issuer) {
   return /^(dr\.?|dra\.?)\s/i.test(name) ? name : `Dr. ${name}`;
 }
 
+let pendingQrCode = takeQrAccessCode(window.location, window.history);
+
 function App() {
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(() => {
+    const scanned = pendingQrCode;
+    pendingQrCode = "";
+    return scanned;
+  });
   const [validation, setValidation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [opened, setOpened] = useState(null);
   const [openError, setOpenError] = useState("");
   const [opening, setOpening] = useState(false);
+  useEffect(() => {
+    if (code) document.getElementById("validar")?.scrollIntoView();
+  }, []);
   useEffect(() => {
     const clear = () => { setCode(""); setOpened(null); setValidation(null); };
     window.addEventListener("pagehide",clear);
