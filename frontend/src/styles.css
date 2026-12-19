@@ -257,3 +257,13 @@ footer{background:#304d58;border-top:6px solid #1b3944;color:#fff}
     .portalBarContent{min-height:42px;font-size:11px}
     .nav{min-height:76px}
 }
+
+/* Validator instructions and the recipient's next action. */
+#validation-form{scroll-margin-top:108px}
+.validationGuide{padding:16px 18px;margin-bottom:20px;background:#f0f7fb;border:1px solid #d5e5ef;border-radius:6px;line-height:1.45}
+.validationGuide h3{margin:0 0 8px;font-size:1.125rem;color:var(--text)}
+.validationGuide ol{margin:0;padding-inline-start:1.4rem;color:var(--text)}
+.validationGuide li+li{margin-top:5px}
+.validationGuide p{margin:8px 0 0;color:var(--text-light);font-size:.9rem}
+.recipientAction p{flex-basis:100%;margin:0;color:var(--text)}
+.recipientAction [role="alert"]{color:#9f1c28}

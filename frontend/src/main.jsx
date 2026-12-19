@@ -115,8 +115,13 @@ function App() {
   const [opened, setOpened] = useState(null);
   const [openError, setOpenError] = useState("");
   const [opening, setOpening] = useState(false);
+  const isAccessCode = /^SVE(?:-[A-F0-9]{4}){8}$/i.test(code.trim());
   useEffect(() => {
-    if (code) document.getElementById("validar")?.scrollIntoView();
+    if (!code) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById("validation-form")?.scrollIntoView();
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, []);
   useEffect(() => {
     const clear = () => { setCode(""); setOpened(null); setValidation(null); };
@@ -384,12 +389,25 @@ function App() {
               </p>
             </div>
 
-            <form onSubmit={validateDocument} className="formCard">
+            <form id="validation-form" onSubmit={validateDocument} className="formCard">
+              <div id="validation-guide" className="validationGuide">
+                <h3>{isAccessCode ? "Cómo abrir tu informe" : "Cómo validar un documento"}</h3>
+                <ol>
+                  <li>{isAccessCode ? "Tu código ya está cargado." : "Ingresá el código que figura en el documento."}</li>
+                  <li>Tocá <strong>Validar</strong>.</li>
+                  <li>
+                    Cuando el código sea válido, tocá <strong>Ver comprobante de validación</strong>
+                    {isAccessCode ? " para abrir el informe completo. No necesitás una cuenta." : " para consultar el resultado."}
+                  </li>
+                </ol>
+                {!isAccessCode && <p>Para abrir el informe completo, usá el QR de la copia para el destinatario.</p>}
+              </div>
               <label htmlFor="validation-code">Código de validación</label>
 
               <div className="inputRow">
                 <input
                   id="validation-code"
+                  aria-describedby="validation-guide"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   placeholder="A7KF-93XD-LP4Q-82WM"
@@ -580,6 +598,17 @@ function VerifiedDocumentCard({ certificate, onReset, onOpen, opening, openError
         </div>
       </div>
 
+      {onOpen && (
+        <div className="verificationActions recipientAction">
+          <p>Ya validaste el código. Tocá el botón para abrir el informe completo.</p>
+          <button type="button" className="btn primary" onClick={onOpen} disabled={opening}>
+            <ExternalLink size={18} />
+            {opening ? "Abriendo…" : "Ver comprobante de validación"}
+          </button>
+          {openError && <p role="alert">{openError}</p>}
+        </div>
+      )}
+
       <div className="verificationGrid">
         <ValidationRow label="Código" value={certificate.code} />
         <ValidationRow label="Estado" value={certificate.status} highlight />
@@ -592,19 +621,15 @@ function VerifiedDocumentCard({ certificate, onReset, onOpen, opening, openError
         />
       </div>
 
-      <div className="privacyNotice">
-        La validación pública identifica al profesional emisor y su matrícula,
-        sin mostrar datos del paciente, diagnóstico ni contenido clínico.
-      </div>
+      {!onOpen && (
+        <div className="privacyNotice">
+          La validación pública identifica al profesional emisor y su matrícula,
+          sin mostrar datos del paciente, diagnóstico ni contenido clínico.
+        </div>
+      )}
 
-      {openError && <p role="alert">{openError}</p>}
       <div className="verificationActions">
-        {onOpen ? (
-          <button type="button" className="btn primary" onClick={onOpen} disabled={opening}>
-            <ExternalLink size={18} />
-            {opening ? "Abriendo…" : "Ver comprobante de validación"}
-          </button>
-        ) : certificate.documentUrl ? (
+        {!onOpen && certificate.documentUrl ? (
           <a
             className="btn primary"
            href={`/d/${certificate.code}`}
