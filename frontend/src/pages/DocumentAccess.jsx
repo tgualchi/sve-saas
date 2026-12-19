@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 
 const api = import.meta.env.VITE_API_URL || "http://localhost:4000";
 
 export default function DocumentAccess({ code, token, onIssue }) {
+  const panelId = useId();
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState(null);
   const [grants, setGrants] = useState([]);
@@ -47,15 +48,22 @@ export default function DocumentAccess({ code, token, onIssue }) {
     finally { setBusy(false); }
   }
 
-  return <section className="sveDocumentAccess" style={{ padding: "1rem max(1rem, 5vw)" }}>
-    <style>{`@media print { .sveDocumentAccess { display: none !important; } }`}</style>
-    <details open={open} onToggle={e => setOpen(e.currentTarget.open)}>
-      <summary>Preparar copia para el destinatario</summary>
+  return <>
+    <button
+      type="button"
+      className="sveDocButton primary"
+      aria-expanded={open}
+      aria-controls={panelId}
+      onClick={() => setOpen(value => !value)}
+    >
+      Preparar copia para el destinatario
+    </button>
+    <section id={panelId} className="sveDocCard sveDocAccessPanel" aria-label="Copia para el destinatario" hidden={!open}>
       <p>El código se imprime en la copia, dura 30 días y se puede revocar. Quien tenga una copia puede abrir la ficha hasta que venza. No se envía nada al generarlo.</p>
-      <button type="button" onClick={() => change("POST")} disabled={busy}>Generar código de 30 días</button>
-      {current && <button type="button" disabled={busy} onClick={() => {setCurrent(null); onIssue(null);}}>Volver a la copia con código público</button>}
+      <button type="button" className="sveDocButton" onClick={() => change("POST")} disabled={busy}>Generar código de 30 días</button>
+      {current && <button type="button" className="sveDocButton" disabled={busy} onClick={() => {setCurrent(null); onIssue(null);}}>Volver a la copia con código público</button>}
       <p role="status">{message}</p>
-      <ul>{grants.map(item => <li key={item.id}>Vence {new Date(item.expires_at).toLocaleString("es-AR",{timeZone:"America/Argentina/Buenos_Aires"})}{" "}<button type="button" disabled={busy} onClick={() => change("DELETE", item.id)}>Revocar código</button></li>)}</ul>
-    </details>
-  </section>;
+      <ul>{grants.map(item => <li key={item.id}>Vence {new Date(item.expires_at).toLocaleString("es-AR",{timeZone:"America/Argentina/Buenos_Aires"})}{" "}<button type="button" className="sveDocButton" disabled={busy} onClick={() => change("DELETE", item.id)}>Revocar código</button></li>)}</ul>
+    </section>
+  </>;
 }

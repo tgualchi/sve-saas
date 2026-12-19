@@ -77,7 +77,21 @@ export default function DocumentPage({ privateView = false }) {
   }
 
   if (needsSession) {
-    return data?.document ? <>{privateView && !data.legacyCode && data.status === "valid" && <DocumentAccess key={`${viewer}:${code}`} code={code} token={token} onIssue={access => setIssued(access ? {...access, documentCode: code, viewer} : null)} /> }<DocumentTemplate documentData={data} printedAccess={issued?.documentCode === code && issued?.viewer === viewer ? issued : null} /></>
+    const accessAction = data?.document && !data.legacyCode && data.status === "valid" ? (
+      <DocumentAccess
+        key={`${viewer}:${code}`}
+        code={code}
+        token={token}
+        onIssue={access => setIssued(access ? {...access, documentCode: code, viewer} : null)}
+      />
+    ) : null;
+    return data?.document ? (
+      <DocumentTemplate
+        documentData={data}
+        printedAccess={issued?.documentCode === code && issued?.viewer === viewer ? issued : null}
+        accessAction={accessAction}
+      />
+    )
       : <main style={{ padding: 32 }} role="alert">La vista privada no está disponible.</main>;
   }
 
