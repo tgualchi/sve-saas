@@ -275,12 +275,12 @@ async function renderDocument(req,res) {
     if (candidate.error) return lookupUnavailable(res,"shared-code",candidate.error);
     if (!candidate.data) return missingAccess(res);
     owner = await supabase.from("professionals")
-      .select("id,full_name,profession,license_number,specialty,institution,signature_url,logo_url")
+      .select("id,full_name,profession,license_number,specialty,institution,signature_url")
       .eq("id", candidate.data.professional_id).maybeSingle();
     if (owner.error) return lookupUnavailable(res, "shared-issuer", owner.error);
     if (!owner.data) return res.status(404).json({ error: "Acceso no disponible." });
     const result = await supabase.from("documents")
-      .select("id,public_code,professional_id,patient_id,patient_identity_snapshot,status,voided_at,replaced_by_code,issued_at,created_at,document_type,diagnosis,treatment,observations,license_from,license_to,document_body")
+      .select("id,public_code,professional_id,patient_id,patient_identity_snapshot,status,voided_at,replaced_by_code,issued_at,created_at,document_type,diagnosis,treatment,observations,license_from,license_to")
       .eq("id", candidate.data.id).eq("professional_id", owner.data.id).maybeSingle();
     if (result.error) return lookupUnavailable(res, "shared-read", result.error);
     if (!validGrantDocument(result.data)) return res.status(404).json({ error: "Acceso no disponible." });

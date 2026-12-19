@@ -87,6 +87,11 @@ test("public validation, protected preview and revocable printed codes with synt
     const rows = fixture.filter(row => filter.every(([key, value]) => value.startsWith("eq.")
       ? String(row[key]) === value.slice(3) : value === "is.null" ? row[key] === null : String(row[key]) > value.slice(3)));
     const selected = url.searchParams.get("select");
+    // PostgREST rejects a projection of a column absent from the modern table,
+    // even when private previews using select("*") work.
+    if (table === "documents" && selected?.split(",").includes("document_body")) {
+      return json({code:"42703",message:"column documents.document_body does not exist"}, 400);
+    }
     return json(selected === "*" ? rows : rows.map((row) =>
       Object.fromEntries((selected || "").split(",").filter((field) => field in row).map((field) => [field, row[field]]))));
   });

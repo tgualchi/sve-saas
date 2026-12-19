@@ -589,7 +589,12 @@ function VerifiedDocumentCard({ certificate, onReset, onOpen, opening, openError
 
       {openError && <p role="alert">{openError}</p>}
       <div className="verificationActions">
-        {certificate.documentUrl && (
+        {onOpen ? (
+          <button type="button" className="btn primary" onClick={onOpen} disabled={opening}>
+            <ExternalLink size={18} />
+            {opening ? "Abriendo…" : "Ver comprobante de validación"}
+          </button>
+        ) : certificate.documentUrl ? (
           <a
             className="btn primary"
            href={`/d/${certificate.code}`}
@@ -599,9 +604,7 @@ function VerifiedDocumentCard({ certificate, onReset, onOpen, opening, openError
             <ExternalLink size={18} />
             Ver comprobante de validación
           </a>
-        )}
-
-        {onOpen && <button type="button" className="btn primary" onClick={onOpen} disabled={opening}>{opening ? "Abriendo…" : "Ver más"}</button>}
+        ) : null}
         <button type="button" className="btn secondary" onClick={onReset} disabled={opening}>
           <RotateCcw size={18} />
           Validar otro documento
