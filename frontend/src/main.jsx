@@ -14,7 +14,6 @@ import {
   Building2,
   CreditCard,
   Mail,
-  MessageCircle,
   XCircle,
   Loader2,
   ExternalLink,
@@ -40,7 +39,7 @@ import EditDocument from "./pages/documents/EditDocument";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
 const WHATSAPP = import.meta.env.VITE_WHATSAPP_NUMBER || "5491124028499";
-const CONTACT_EMAIL = "sve.atencion@gmail.com";
+const CONTACT_EMAIL = "sve.atencion@outlook.com";
 const PUBLIC_CODE_PATTERN = /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 
 function normalizeCode(value) {
@@ -535,11 +534,13 @@ function App() {
 
               <a
                 href={`https://wa.me/${WHATSAPP}`}
+                aria-label="Contactar por WhatsApp"
                 target="_blank"
                 rel="noreferrer"
               >
-                <MessageCircle />
-                +54 9 11 2402-8499
+                <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M17.47 14.38c-.3-.15-1.77-.87-2.05-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.95 1.17-.17.2-.35.23-.65.08-.3-.15-1.27-.47-2.42-1.49-.89-.8-1.5-1.78-1.67-2.08-.18-.3-.02-.46.13-.61.13-.13.3-.35.45-.53.15-.17.2-.3.3-.5.1-.2.05-.37-.03-.52-.07-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51l-.57-.01c-.2 0-.52.07-.8.37-.27.3-1.04 1.02-1.04 2.49 0 1.47 1.07 2.89 1.22 3.09.15.2 2.11 3.22 5.12 4.52.71.31 1.27.49 1.71.63.72.23 1.37.2 1.89.12.58-.09 1.77-.72 2.02-1.42.25-.7.25-1.3.17-1.42-.07-.13-.27-.2-.57-.35M12.04 21.79h-.01a9.82 9.82 0 0 1-5.01-1.37l-.36-.21-3.73.98 1-3.63-.24-.37a9.8 9.8 0 1 1 8.35 4.6M20.38 3.57A11.77 11.77 0 0 0 12.04.12 11.79 11.79 0 0 0 1.83 17.81L.16 23.9l6.23-1.64a11.78 11.78 0 0 0 5.64 1.44h.01A11.79 11.79 0 0 0 20.38 3.57" />
+                </svg>
               </a>
             </div>
           </div>
