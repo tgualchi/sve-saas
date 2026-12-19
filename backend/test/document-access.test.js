@@ -21,6 +21,7 @@ const patients = [
   { id: "patient-2", professional_id: "prof-2", full_name: "No corresponde", dni: "NO COMPARTIR" }
 ];
 const docs = [publicCode, revokedCode, otherPatientsCode, voidedCode, replacedCode].map((code) => ({
+  id: `doc-${code}`,
   public_code: code,
   status: code === revokedCode ? "revocado" : "valido",
   issued_at: future,
@@ -30,6 +31,7 @@ const docs = [publicCode, revokedCode, otherPatientsCode, voidedCode, replacedCo
   voided_at: [voidedCode, replacedCode].includes(code) ? future : null,
   replaced_by_code: code === replacedCode ? publicCode : null,
   diagnosis: "dato clínico simulado",
+  treatment: "Medicación ficticia", license_to: "2099-01-31",
   document_url: "https://example.invalid/original-privado.pdf"
 }));
 const legacy = { code: legacyCode, public_code: null, status: "valid", issued_at: future, issuer: "Emisor ficticio", professional_id: prof.id, holder_name: "Titular ficticio" };
@@ -47,6 +49,10 @@ test("public verification and protected documents with synthetic records", async
     if (url.pathname === "/auth/v1/user") {
       if (req.headers.authorization === "Bearer test-owner") return json({ id: "user-1" });
       if (req.headers.authorization === "Bearer test-other") return json({ id: "user-2" });
+      if (req.headers.authorization === "Bearer test-reader") return json({ id: "reader-1", email: "READER@example.invalid", email_confirmed_at: "2026-12-01" });
+      if (req.headers.authorization === "Bearer test-unverified") return json({ id: "reader-2", email: "reader@example.invalid" });
+      if (req.headers.authorization === "Bearer test-stranger") return json({ id: "reader-3", email: "stranger@example.invalid", email_confirmed_at: "2026-12-01" });
+      if (req.headers.authorization === "Bearer test-expired") return json({ id: "reader-4", email: "expired@example.invalid", email_confirmed_at: "2026-12-01" });
       return json({ message: "Invalid credentials" }, 401);
     }
 
@@ -55,9 +61,14 @@ test("public verification and protected documents with synthetic records", async
       return json({ message: "synthetic provider error should not be returned", code: "XX000" }, 500);
     }
 
-    const fixture = { documents: docs, certificates: [legacy], professionals: [prof, second], patients }[table] || [];
-    const filter = [...url.searchParams].filter(([, value]) => value.startsWith("eq."));
-    const rows = fixture.filter((row) => filter.every(([key, value]) => String(row[key]) === value.slice(3)));
+    const grants = [
+      ...[publicCode, voidedCode, replacedCode, otherPatientsCode].map(code => ({ document_id: `doc-${code}`, recipient_email: "reader@example.invalid", expires_at: future })),
+      { document_id: `doc-${publicCode}`, recipient_email: "expired@example.invalid", expires_at: "2000-01-01" }
+    ];
+    const fixture = { documents: docs, certificates: [legacy], professionals: [prof, second], patients, document_access_grants: grants }[table] || [];
+    const filter = [...url.searchParams].filter(([, value]) => /^(eq|gt)\./.test(value));
+    const rows = fixture.filter(row => filter.every(([key, value]) => value.startsWith("eq.")
+      ? String(row[key]) === value.slice(3) : String(row[key]) > value.slice(3)));
     const selected = url.searchParams.get("select");
     return json(selected === "*" ? rows : rows.map((row) =>
       Object.fromEntries((selected || "").split(",").filter((field) => field in row).map((field) => [field, row[field]]))));
@@ -145,4 +156,21 @@ test("public verification and protected documents with synthetic records", async
   assert.equal(owned.body.document.diagnosis, "dato clínico simulado");
   assert.match(owned.headers.get("cache-control"), /no-store/);
   assert.equal((await privateView(legacyCode, ownHeader)).status, 200);
+  const shared = (code, token) => call("/api/documents/shared/" + code, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  assert.equal((await shared(publicCode)).status, 401);
+  for (const token of ["test-stranger", "test-unverified", "test-expired"]) {
+    const denied = await shared(publicCode, token);
+    assert.equal(denied.status, 404);
+    assert.doesNotMatch(JSON.stringify(denied.body), /Medicación|Identidad|FICTICIO/);
+  }
+  for (const code of [voidedCode, replacedCode, otherPatientsCode]) {
+    assert.equal((await shared(code, "test-reader")).status, 404);
+  }
+  const permitted = await shared(publicCode, "test-reader");
+  assert.equal(permitted.status, 200);
+  assert.equal(permitted.body.patient.fullName, "Identidad ficticia emitida");
+  assert.equal(permitted.body.document.treatment, "Medicación ficticia");
+  assert.equal(permitted.body.document.licenseTo, "2099-01-31");
+  assert.equal(permitted.body.pdfUrl, null);
+  assert.match(permitted.headers.get("cache-control"), /no-store/);
 });

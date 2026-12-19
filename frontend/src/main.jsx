@@ -146,7 +146,7 @@ function App() {
           status: data.status,
           issuer: data.issuer,
           licenseNumber: data.licenseNumber,
-          verifiedBy: "SVE, REFEPS y ReNaPDiS",
+          verifiedBy: "Registro de SVE",
           validatedAt: formatValidationDate(),
           documentUrl: data.documentUrl
         }
@@ -176,7 +176,7 @@ function App() {
         status: data.status,
         issuer: data.issuer,
         licenseNumber: data.licenseNumber,
-        verifiedBy: "SVE, REFEPS y ReNaPDiS",
+        verifiedBy: "Registro de SVE",
         validatedAt: formatValidationDate(),
         documentUrl: data.documentUrl
       }
@@ -275,7 +275,7 @@ function App() {
 
               <p className="lead">
                 SVE permite verificar certificados, informes y constancias mediante
-                código QR o código único validado por REFEPS y ReNaPDiS, sin exponer datos sensibles del titular ni
+                código QR o código único registrado en SVE, sin exponer datos sensibles del titular ni
                 datos profesionales en la validación pública-
               </p>
 
@@ -403,7 +403,7 @@ function App() {
         <section id="seguridad" className="section dark">
           <div className="container">
             <p className="kicker">Seguridad</p>
-            <h2>Diseñado para reducir falsificaciones y proteger datos sensibles validado por REFEPS y ReNaPDiS .</h2>
+            <h2>Diseñado para verificar documentos y proteger datos sensibles.</h2>
 
             <div className="featureGrid">
               <Feature
@@ -525,7 +525,7 @@ function VerifiedDocumentCard({ certificate, onReset }) {
 
         <div>
           <p className="eyebrow">Documento auténtico</p>
-          <h3>Este documento fue verificado correctamente por SVE / REFEPS y ReNaPDiS.</h3>
+          <h3>El código corresponde a un documento válido en el registro de SVE.</h3>
         </div>
       </div>
 
@@ -559,6 +559,7 @@ function VerifiedDocumentCard({ certificate, onReset }) {
           </a>
         )}
 
+        <Link className="btn secondary" to={`/d/${encodeURIComponent(certificate.code)}/acceso`}>Ver más</Link>
         <button type="button" className="btn secondary" onClick={onReset}>
           <RotateCcw size={18} />
           Validar otro documento
@@ -638,7 +639,6 @@ function InvalidDocumentCard({ validation, onReset }) {
       <div className="verificationGrid">
         <ValidationRow label="Código ingresado" value={validation.code} />
         <ValidationRow label="Estado" value="NO VALIDADO" danger />
-        <ValidationRow label="Verificado por" value="validado por REFEPS y ReNaPDiS" />
         <ValidationRow
           label="Fecha y hora de validación"
           value={validation.validatedAt}
@@ -710,6 +710,7 @@ createRoot(document.getElementById("root")).render(
 
         {/* Documento público */}
         <Route path="/d/:code" element={<DocumentPage />} />
+        <Route path="/d/:code/acceso" element={<DocumentPage sharedView />} />
         <Route path="/documents/preview/:code" element={<ProtectedRoute><DocumentPage privateView /></ProtectedRoute>} />
 
         {/* Login */}

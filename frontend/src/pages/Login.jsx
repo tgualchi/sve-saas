@@ -2,7 +2,7 @@ import { useState } from "react";
 import { supabase } from "../services/supabase";
 import { useNavigate } from "react-router-dom";
 
-export default function Login() {
+export default function Login({ embedded = false }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -16,19 +16,12 @@ export default function Login() {
     setLoading(true);
     setError("");
 
-    const result = await supabase.auth.signInWithPassword({
-  email,
-  password
-});
-
-console.log(result);
-
-const { error } = result;
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
 
     if (error) {
       setError(error.message);
     } else {
-      navigate("/dashboard");
+      if (!embedded) navigate("/dashboard");
     }      
     setLoading(false);
   }
@@ -36,7 +29,7 @@ const { error } = result;
   return (
     <div
       style={{
-        minHeight: "100vh",
+        minHeight: embedded ? "auto" : "100vh",
         display: "flex",
         justifyContent: "center",
         alignItems: "center",
@@ -72,7 +65,7 @@ const { error } = result;
             marginBottom: "30px"
           }}
         >
-          Sistema de Validación Electrónica
+          {embedded ? "Ingresá con la cuenta de correo autorizada por el profesional." : "Sistema de Validación Electrónica"}
         </p>
 
         <label>Correo electrónico</label>
