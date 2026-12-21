@@ -15,7 +15,7 @@ const missingCode = "T3ST-NONE-2345-ZYXW";
 const otherPatientsCode = "T3ST-LINK-2345-ZYXW";
 const legacyCode = "CERT-2099-123";
 const future = "2099-01-01";
-const prof = { id: "prof-1", auth_user_id: "user-1", full_name: "Profesional ficticio", license_number: "TEST-1" };
+const prof = { id: "prof-1", auth_user_id: "user-1", full_name: "Profesional ficticio", license_number: "TEST-1", phone: "SYNTHETIC-PHONE", cuil: "PRIVATE-CUIL", professional_code: "PRIVATE-CODE", email: "private@example.invalid" };
 const second = { id: "prof-2", auth_user_id: "user-2", full_name: "Otra profesional ficticia" };
 const patients = [
   { id: "patient-1", professional_id: "prof-1", full_name: "Paciente ficticio", dni: "FICTICIO" },
@@ -173,6 +173,8 @@ test("public validation, protected preview and revocable printed codes with synt
   assert.equal((await privateView(otherPatientsCode, ownHeader)).status, 404);
   const owned = await privateView(publicCode, ownHeader);
   assert.equal(owned.status, 200);
+  assert.equal(owned.body.professional.phone, prof.phone);
+  assert.equal(owned.body.professional.professionalCode, prof.professional_code);
   assert.equal(owned.body.patient.fullName, "Identidad ficticia emitida");
   assert.equal(owned.body.patient.age, 98);
   assert.equal(owned.body.document.diagnosis, "dato clínico simulado");
@@ -189,6 +191,11 @@ test("public validation, protected preview and revocable printed codes with synt
   for(const unavailable of printed.slice(1)) assert.equal((await shared(unavailable)).status,404);
   const permitted = await shared(printed[0].toLowerCase());
   assert.equal(permitted.status,200);
+  assert.equal(permitted.body.professional.phone, prof.phone);
+  for (const field of ["cuil", "professionalCode", "email", "website", "logoUrl"])
+    assert.equal(Object.hasOwn(permitted.body.professional, field), false);
+  for (const validation of [crossOrigin.body, good.body, proof.body])
+    assert.doesNotMatch(JSON.stringify(validation), /SYNTHETIC-PHONE|PRIVATE-CUIL|PRIVATE-CODE/);
   assert.equal(permitted.body.patient.fullName,"Identidad ficticia emitida");
   assert.equal(permitted.body.document.treatment,"Medicación ficticia");
   assert.equal(permitted.body.document.licenseTo,"2099-01-31");

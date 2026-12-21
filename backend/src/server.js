@@ -275,7 +275,7 @@ async function renderDocument(req,res) {
     if (candidate.error) return lookupUnavailable(res,"shared-code",candidate.error);
     if (!candidate.data) return missingAccess(res);
     owner = await supabase.from("professionals")
-      .select("id,full_name,profession,license_number,specialty,institution,signature_url")
+      .select("id,full_name,profession,license_number,specialty,institution,signature_url,phone")
       .eq("id", candidate.data.professional_id).maybeSingle();
     if (owner.error) return lookupUnavailable(res, "shared-issuer", owner.error);
     if (!owner.data) return res.status(404).json({ error: "Acceso no disponible." });
@@ -332,12 +332,14 @@ async function renderDocument(req,res) {
             licenseNumber: professional.license_number,
             specialty: professional.specialty,
             institution: professional.institution,
-            cuil: professional.cuil,
-            professionalCode: professional.professional_code,
-            email: professional.email,
+            ...(shared ? {} : {
+              cuil: professional.cuil,
+              professionalCode: professional.professional_code,
+              email: professional.email,
+              website: professional.website,
+              logoUrl: professional.logo_url
+            }),
             phone: professional.phone,
-            website: professional.website,
-            logoUrl: professional.logo_url,
             signatureUrl: professional.signature_url
           }
         : null,
